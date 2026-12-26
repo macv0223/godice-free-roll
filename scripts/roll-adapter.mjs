@@ -3,9 +3,9 @@ import {groupDice} from "./engine.mjs";
 // The result was obtained from physical hardware. Represent it using a digital
 // display term so DSN animates it, and explicitly label its source in chat.
 // Never post if the reconstructed roll differs from the measured outcome.
-function validate(roll, groups) {
+function validate(roll, groups, flat=0) {
   const total = groups.reduce((n, g) => n + g.values.reduce((s,v) => s+v, 0), 0);
-  if (roll.total !== total) return false;
+  if (roll.total !== total + flat) return false;
   const expected = groups.flatMap(g => g.values.map(v => g.faces + ":" + v)).sort();
   const actual = (roll.dice ?? []).flatMap(d => {
     if (d.method && d.method !== "digital") return ["unexpected-method:" + d.method];
@@ -20,7 +20,8 @@ function validate(roll, groups) {
  * builds or systems that do not preserve pre-cast terms during evaluation.
  * The fallback creates only an invisible minimized template; it is never sent.
  */
-export async function buildPhysicalRoll(dice, {RollClass, Die, OperatorTerm}) {
+export async function buildPhysicalRoll(dice, {RollClass, Die, OperatorTerm, NumericTerm}, {flat=0}={}) {
+  if(!Number.isFinite(flat))throw Error("Invalid flat modifier");
   const groups = groupDice(dice);
   if (!groups.length) throw new Error("No physical results");
   let primaryError;
@@ -31,15 +32,18 @@ export async function buildPhysicalRoll(dice, {RollClass, Die, OperatorTerm}) {
       terms.push(new Die({number:group.values.length, faces:group.faces, method:"digital",
         results:group.values.map(result => ({result, active:true}))}));
     }
+    if(flat){
+      terms.push(new OperatorTerm({operator:flat<0?"-":"+"}),new NumericTerm({number:Math.abs(flat)}));
+    }
     const roll = RollClass.fromTerms(terms);
     if (roll.total == null) await roll.evaluate({allowInteractive:false});
-    if (validate(roll, groups)) return roll;
+    if (validate(roll, groups, flat)) return roll;
     primaryError = new Error("Pre-cast results were not preserved");
   } catch (err) { primaryError = err; }
 
   try {
     // Capture the real v14 serialization schema rather than guessing fields.
-    const formula = groups.map(g => g.values.length + "d" + g.faces).join(" + ");
+    const formula = groups.map(g => g.values.length + "d" + g.faces).join(" + ") + (flat? (flat<0?" - ":" + ")+Math.abs(flat):"");
     const template = new RollClass(formula);
     await template.evaluate({allowInteractive:false, minimize:true});
     const data = JSON.parse(JSON.stringify(template.toJSON()));
@@ -53,9 +57,9 @@ export async function buildPhysicalRoll(dice, {RollClass, Die, OperatorTerm}) {
       term.method = "digital";
       term.results = g.values.map(result => ({result, active:true}));
     }
-    data.total = groups.reduce((n,g) => n + g.values.reduce((s,v) => s+v,0),0);
+    data.total = groups.reduce((n,g) => n + g.values.reduce((s,v) => s+v,0),0)+flat;
     const roll = RollClass.fromData(data);
-    if (!validate(roll, groups)) throw new Error("Reconstructed roll failed verification");
+    if (!validate(roll, groups, flat)) throw new Error("Reconstructed roll failed verification");
     return roll;
   } catch (err) {
     throw new Error("Could not represent exact physical dice in Foundry", {cause: {primaryError, fallback:err}});

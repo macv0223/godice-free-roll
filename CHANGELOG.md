@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.3 — detached native dice resolution
+- Address the live “Native roll did not use all physical results” failure by resolving captured dice terms before rebuilding the completed roll, without running the enclosing native evaluator.
+- Preserve native numeric modifiers, advantage, disadvantage, native rerolls, minimums, critical damage and typed damage components.
+- Use an explicitly labeled generic compatibility card if the native subclass or prepare-only message builder cannot restore the verified result. Ordinary flat formulas can use the existing core raw-roll adapter with a numeric modifier. Compatibility cards do not expose native attack/damage automation.
+- Reject additional random bonus dice in a linked d20 check instead of silently rolling them digitally.
+- Retain prior visibility and single-panel fixes; expose installed versions in status.
+- All 68 automated tests pass; live Foundry and connected hardware are still unverified.
+
 ## 1.2.2 — all visibility modes hotfix
 - Include the 1.2.1 linked dice and single-panel fixes.
 - Explicitly apply a common visibility policy to raw, linked and damage messages; preserve exact physical rolls and native message metadata.

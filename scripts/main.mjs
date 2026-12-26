@@ -325,7 +325,7 @@ Hooks.once("ready",() => {
     publish:async(captured,roll,ctx,valid)=>{
       const posted=await publishLinked(captured,roll,ctx,valid,Chat());
       if(posted&&captured.attack) {
-        lastAttacks.set(attackKey(ctx),{ability:roll.options.ability,attackMode:roll.options.attackMode,ammunition:roll.options.ammunition??""});
+        lastAttacks.set(attackKey(ctx),{ability:roll.options?.ability??captured.template?.options?.ability,attackMode:roll.options?.attackMode??captured.template?.options?.attackMode,ammunition:roll.options?.ammunition??captured.template?.options?.ammunition??""});
         if(lastAttacks.size>200)lastAttacks.delete(lastAttacks.keys().next().value);
       }
       return posted;
@@ -399,7 +399,7 @@ Hooks.once("ready",() => {
   primeDamage();
   // Expose minimal, read-only diagnostics and explicit controls for macro users.
   game.modules.get(ID).api = Object.freeze({
-    status:() => ({state:status()[0], label:status()[1], connected:connected(),
+    status:() => ({moduleVersion:game.modules.get(ID)?.version??"1.2.3",foundryVersion:game.version??null,systemVersion:game.system?.version??null,state:status()[0], label:status()[1], connected:connected(),
       enabled:requested(), dice:conn()?.connectedDice?.size ?? 0, queued:engine.count,
       visibility:visibility(), visibilityPreference:visibilityPreference(), action:selection.selected, token:selection.key, physicalD20s:linked.count, damageDice:damage.count, damagePrompt:damage.prompt, lastError:engine.lastError??null, activeTab:Boolean(lease?.held), nativePending:nativePending()}),
     enable:()=>set("enabled",true),

@@ -1,4 +1,5 @@
 import {PhysicalBinding,freshNative,atStage,NeedPhysicalDie,serializedAdditiveRoll} from "./physical-binding.mjs";
+import {resolveNativeTerms,isCompatibilityRoll} from "./resolved-roll.mjs";
 import {postVisible} from "./chat-visibility.mjs";
 import {contextKey} from "./engine.mjs";
 const clone = value => JSON.parse(JSON.stringify(value));
@@ -59,7 +60,7 @@ export async function captureNative(actor, choice, Hooks, systemVersion = "6.1.0
           nativeTemplates:[...rolls],message:data,damage:true,critical:!!params.isCritical,legacy:systemVersion.startsWith("5.")};
       } else if (!isDamage && rolls.length === 1 && rolls[0]?.d20?.faces === 20) {
         captured={RollClass:rolls[0].constructor,template:clone(rolls[0].toJSON()),nativeTemplates:[rolls[0]],
-          message:clone(message.data??{}),legacy:systemVersion.startsWith("5."),attack:choice.method==="rollAttack"};
+          message:globalThis.foundry?.utils?.expandObject?.(clone(message.data??{}))??clone(message.data??{}),legacy:systemVersion.startsWith("5."),attack:choice.method==="rollAttack"};
       } else throw Error("System returned an unsupported roll configuration");
     }catch(error){captureError=error;}
     return false;
@@ -99,6 +100,19 @@ async function evaluateD20(captured,values,options) {
 }
 export async function evaluatePhysical(captured,values) {
   if (!values.length||values.some(v=>!Number.isSafeInteger(v)||v<1||v>20))throw atStage("Bind physical d20",Error("Invalid physical d20"));
+  // Production Foundry captures a serialized term list. Resolve the terms
+  // outside the enclosing roll evaluator; do not retry a random native roll.
+  if(Array.isArray(captured.template?.terms)){
+    let used=0;
+    try{
+      const roll=await resolveNativeTerms(captured,0,()=>values[used++]);
+      if(used!==values.length)throw Error("Unused physical d20 result");
+      return {roll};
+    }catch(error){
+      if(error instanceof NeedPhysicalDie)return {pending:true};
+      throw atStage("Resolve native d20",error);
+    }
+  }
   const errors=[];
   for(const attempt of [{precast:true},{precast:false},{precast:false,forceInstance:true}]){
     try{return await evaluateD20(captured,values,attempt);}
@@ -110,7 +124,7 @@ export async function evaluatePhysical(captured,values) {
     if(used!==values.length)throw Error("Unused physical d20 result");
     return {roll};
   }catch(error){errors.push(error);}
-  throw atStage("Bind physical d20",new AggregateError(errors,errors[0]?.message??"Physical d20 conversion failed"));
+  throw atStage("Bind physical d20",new AggregateError(errors,errors.map(e=>e.message).join(" | ")||"Physical d20 conversion failed"));
 }
 
 export async function publishLinked(captured, roll, ctx, valid, Chat, runtime=globalThis.game) {
@@ -120,7 +134,7 @@ export async function publishLinked(captured, roll, ctx, valid, Chat, runtime=gl
   data.flags ??= {};
   data.flags["godice-free-roll"] = {physical:true, source:"godice", linked:true};
   data.flags["dice-so-nice"] = {...data.flags["dice-so-nice"],interactive:false};
-  if (captured.attack) {
+  if (captured.attack && !isCompatibilityRoll(roll)) {
     data.system ??= {};
     for (const [key, value] of Object.entries({
       ability:roll.options.ability, ammunition:roll.options.ammunition,
@@ -130,15 +144,27 @@ export async function publishLinked(captured, roll, ctx, valid, Chat, runtime=gl
   // A native system chat card (not a hand-built generic total).
   const legacyModes = {public:"publicroll",gm:"gmroll",blind:"blindroll",self:"selfroll"};
   const rolls=Array.isArray(roll)?roll:[roll];
+  const compatibility=()=>{
+    // A generic card intentionally does not expose system-native attack or
+    // damage automation when a subclass cannot be restored. Exact dice and
+    // their resolved totals, speaker, privacy and DSN flags remain.
+    const types=captured.damage?captured.templates.map(t=>t.options?.type).filter(Boolean):[];
+    return postVisible({speaker:ctx.speaker,
+      flavor:data.flavor+" (compatibility card)"+(types.length?" — "+types.join(" / "):""),
+      type:"base",rolls,flags:{"godice-free-roll":{physical:true,source:"godice",linked:true,compatibility:true},
+        "dice-so-nice":{interactive:false}}},ctx.mode,valid,Chat,runtime);
+  };
+  if(rolls.some(isCompatibilityRoll))return compatibility();
   let message;
   try {
     message=await captured.RollClass.toMessage(rolls,data,{create:false,rollMode:captured.legacy?legacyModes[ctx.mode]:ctx.mode});
+    if(!message||typeof message!=="object")throw Error("Native roll builder returned no chat data");
   }catch(error){
-    // Only retry the PREPARATION. Neither builder has posted anything.
-    // Native data and evaluated Roll objects are accepted by the document class.
-    message={...data,rolls};
+    // Native preparation was create:false. A generic card is safe here,
+    // but a failed actual create is never retried.
+    console.warn("[GoDice Free Roll] Native card preparation failed; using compatibility card",error);
+    return compatibility();
   }
-  if(!message||typeof message!=="object")throw atStage("Prepare chat card",Error("Native roll builder returned no chat data"));
   return postVisible(message,ctx.mode,valid,Chat,runtime);
 }
 

@@ -1,5 +1,6 @@
 import {SUPPORTED_FACES, contextKey} from "./engine.mjs";
 import {PhysicalBinding,freshNative,atStage,NeedPhysicalDie,serializedAdditiveRoll} from "./physical-binding.mjs";
+import {resolveNativeTerms} from "./resolved-roll.mjs";
 const MAX_DICE = 200;
 const allowedFace = n => SUPPORTED_FACES.includes(n);
 const dieTerm = term => Array.isArray(term?.results) && typeof term.roll === "function";
@@ -15,7 +16,7 @@ function materialize(captured) {
  * arithmetic remain native D&D5e rolls (not re-parsed by this companion).
  */
 export function damagePlan(captured) {
-  const rolls=materialize(captured), required={}, parts=[];
+  const rolls=captured.nativeTemplates??materialize(captured), required={}, parts=[];
   let total=0;
   for (const roll of rolls) {
     if (roll._evaluated) throw new Error("Damage template is already evaluated");
@@ -90,6 +91,18 @@ export async function evaluateDamagePhysical(captured,dice,plan=damagePlan(captu
     throw atStage("Bind physical damage",Error("Invalid physical damage dice"));
   const needed=remaining(plan.required,dice);
   if(Object.keys(needed).length)return {pending:true,needed};
+  if(captured.templates.every(t=>Array.isArray(t.terms))){
+    const queues=makeQueues(dice,plan),rolls=[];
+    try{
+      for(let i=0;i<captured.templates.length;i++)
+        rolls.push(await resolveNativeTerms(captured,i,faces=>queues.get(faces)?.shift()));
+      if([...queues.values()].some(q=>q.length))throw Error("Unused physical damage results");
+      return {rolls};
+    }catch(error){
+      if(error instanceof NeedPhysicalDie)return {pending:true,needed:{[error.faces]:1}};
+      throw atStage("Resolve native damage",error);
+    }
+  }
   const errors=[];
   for(const attempt of [{precast:true},{precast:false},{precast:false,forceInstance:true}]){
     try{return await evaluateDamageAttempt(captured,dice,plan,attempt);}
@@ -102,7 +115,7 @@ export async function evaluateDamagePhysical(captured,dice,plan=damagePlan(captu
     if([...queues.values()].some(q=>q.length))throw Error("Unused physical damage result");
     return {rolls};
   }catch(error){errors.push(error);}
-  throw atStage("Bind physical damage",new AggregateError(errors,errors[0]?.message??"Physical damage conversion failed"));
+  throw atStage("Bind physical damage",new AggregateError(errors,errors.map(e=>e.message).join(" | ")||"Physical damage conversion failed"));
 }
 
 /** An independent, per-client damage queue. Prime the exact native formulas as

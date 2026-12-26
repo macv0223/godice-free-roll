@@ -1,5 +1,5 @@
 # GoDice Free Roll
-## Foundry VTT companion module — v1.2.2
+## Foundry VTT companion module — v1.2.3
 
 Roll connected physical GoDice at the table, without requesting a roll in Foundry first. The module listens to the existing official GoDice connection, posts the exact detected values as a native Foundry ChatMessage, and supplies ordinary digital-display roll terms to Dice So Nice so it can render matching 3D dice. The chat entry is clearly labelled **GoDice — Physical Roll**.
 
@@ -15,7 +15,7 @@ This is a standalone module. It does not replace, fork, or modify the official G
 
 ## Install on The Forge
 
-1. Download the supplied GoDice-Free-Roll-v1.2.2.zip to the computer.
+1. Download the supplied GoDice-Free-Roll-v1.2.3.zip to the computer.
 2. In the Forge dashboard, open **My Foundry / Games Configuration**.
 3. Under **Table Tools**, choose **Summon Import Wizard**.
 4. Select the ZIP from your computer as a local package. If offered, turn off **Install found packages from the Bazaar** for this upload; this is a custom package, not the official GoDice module.
@@ -110,7 +110,9 @@ Dice So Nice animation depends on the viewing client's enabled settings, support
 
 The controls now belong to one live chat input. When switching from floating chat to the sidebar chat, the same control is moved to the sidebar; any duplicate or orphan controls are removed. No separate overlay should remain over the hotbar.
 
-**Version 1.2.2 visibility hotfix:** All physical rolls (raw, checks, saves, attacks and damage) use the same final chat-recipient policy. Explicit Public, GM only, Blind GM and Self only override Foundry’s current chat mode; Follow chat still mirrors it. Changes are applied immediately, saved in sequence, and cancel queued rolls when the effective privacy mode changes. If restricted recipients cannot be resolved, the roll is not posted rather than falling back to public. The dropdown does not submit Foundry’s own chat form.
+**Version 1.2.2 visibility hotfix (included):** All physical rolls (raw, checks, saves, attacks and damage) use the same final chat-recipient policy. Explicit Public, GM only, Blind GM and Self only override Foundry’s current chat mode; Follow chat still mirrors it. Changes are applied immediately, saved in sequence, and cancel queued rolls when the effective privacy mode changes. If restricted recipients cannot be resolved, the roll is not posted rather than falling back to public. The dropdown does not submit Foundry’s own chat form.
+
+**Version 1.2.3 linked-roll hotfix:** The enclosing Foundry Roll evaluator no longer receives an injected d20 or damage die. The selected D&D5e action supplies its configured native terms; this version resolves the dice in isolation, calculates the deterministic remainder and restores the completed native roll. If native restoration or native chat preparation fails, the module may post a clearly labelled compatibility card instead, preserving the measured dice and total. A compatibility card does not provide native attack/damage automation (such as applying damage). Complex random formula terms, including an additional random bonus die on a linked d20 check, are not supported by the linked selector; use the normal sheet roll for those. For ordinary positive dice plus a flat modifier, the final compatibility fallback uses the same core construction as the raw roll. It never retries a failed actual chat creation.
 
 Keep the mobile GoDice app open and in the foreground during tests. Minimizing it can close the official GoDice WebSocket, independently of the companion. The official GoDice 2.4 null-close console error is not patched by this companion.
 
@@ -124,7 +126,7 @@ If the bar does not appear due to a Foundry UI build or a chat replacement modul
 game.modules.get("godice-free-roll").api.status()
 ```
 
-The API also exposes enable(), disable(), toggle(), discard(), availableActions() and selectAction(id). No private endpoint or die values are included in status.
+The API also exposes enable(), disable(), toggle(), discard(), availableActions(), setVisibility(mode) and selectAction(id). Status includes module, system and Foundry version when available. No private endpoint or die values are included in status.
 
 If results do not animate, first verify Dice So Nice works on a normal digital roll and that its dice visibility is not hidden. Also test the supplied module with only GoDice, Dice So Nice and this companion enabled. Check the console for [GoDice Free Roll] errors. Do not weaken browser security settings for this companion.
 
@@ -163,7 +165,7 @@ The package contains the original companion source and self-contained tests (Nod
 node --test tests/*.test.mjs
 ```
 
-The capture engine, duplicate handling, grouping, privacy modes, exact-result roll construction/fallback and tab lock behavior were tested using unit tests and a simulated Foundry v14 environment (62 tests). The new linked feature also has tests for assigned ability mapping, actor-specific actions, token reset/remember and stale-roll cancellation, native capture isolation, physical advantage/disadvantage/rerolls, restricted chat rolls, native damage formula capture, multi-part and mixed face damage, critical dice, bonus modifiers, wrong dice, upcast and weapon mode choices, stale damage end-to-end simulated linked damage, replacement of native dice term objects during evaluation, native fulfillment and serialized fallback, single-panel movement between chat containers, and all five visibility choices even with conflicting core chat settings, rapid mode changes, and missing GM recipients. The package targets Foundry v14; it has **not** been exercised against the actual Foundry runtime, your Forge world, a connected GoDice device or a live Dice So Nice renderer. Live hardware, popup placement, installed game-system interaction and visibility/animation tests remain necessary before live sessions. The manifest does not claim a verified core version for this reason.
+The capture engine, duplicate handling, grouping, privacy modes, exact-result roll construction/fallback and tab lock behavior were tested using unit tests and a simulated Foundry v14 environment (68 tests). The new linked feature also has tests for assigned ability mapping, actor-specific actions, token reset/remember and stale-roll cancellation, native capture isolation, physical advantage/disadvantage/rerolls, restricted chat rolls, native damage formula capture, multi-part and mixed face damage, critical dice, bonus modifiers, wrong dice, upcast and weapon mode choices, stale damage end-to-end simulated linked damage, replacement of native dice term objects during evaluation, native fulfillment and serialized fallback, detached dice evaluation without invoking the enclosing evaluator, native and core restoration failures, exact positive and negative flat modifiers, single-panel movement between chat containers, and all five visibility choices even with conflicting core chat settings, rapid mode changes, and missing GM recipients. The package targets Foundry v14; it has **not** been exercised against the actual Foundry runtime, your Forge world, a connected GoDice device or a live Dice So Nice renderer. Live hardware, popup placement, installed game-system interaction and visibility/animation tests remain necessary before live sessions. The manifest does not claim a verified core version for this reason.
 
 API references consulted:
 - https://github.com/foundryvtt/dnd5e/tree/release-6.1.0/module/dice
