@@ -1,0 +1,38 @@
+{
+  "id": "godice-free-roll",
+  "title": "GoDice Free Roll",
+  "description": "Roll connected physical GoDice directly into Foundry chat with matching Dice So Nice animation, optional grouping and per-client visibility controls.",
+  "version": "1.0.0",
+  "compatibility": {
+    "minimum": "14",
+    "maximum": "14"
+  },
+  "authors": [
+    {
+      "name": "Pacts & Polyhedrals"
+    }
+  ],
+  "esmodules": [
+    "scripts/main.mjs"
+  ],
+  "styles": [
+    "styles/free-roll.css"
+  ],
+  "relationships": {
+    "requires": [
+      {
+        "id": "godice",
+        "type": "module",
+        "compatibility": {
+          "minimum": "2.4"
+        }
+      }
+    ],
+    "recommends": [
+      {
+        "id": "dice-so-nice",
+        "type": "module"
+      }
+    ]
+  }
+}

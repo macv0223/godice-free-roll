@@ -1,0 +1,31 @@
+.gfr-panel {
+  --gfr-accent: #238b74;
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px;
+  margin: 2px 0 5px;
+  border-radius: 5px;
+  border: 1px solid var(--color-border-light-primary, #7c7c7c80);
+  background: color-mix(in srgb, var(--color-bg-option, #777) 9%, transparent);
+  font-size: .78rem;
+  min-width: 0;
+}
+.gfr-top { display:flex; flex-wrap:wrap; align-items:center; gap:4px; }
+.gfr-panel button, .gfr-panel select {
+  min-height: 24px; height: 26px; font-size: .72rem; line-height: 1.1;
+  margin:0; padding:2px 5px; min-width:0;
+}
+.gfr-panel .gfr-toggle { flex:1 1 100px; white-space:nowrap; font-weight:600; }
+.gfr-panel select { flex:1 1 65px; width:auto; }
+.gfr-panel .gfr-clear { flex:0 0 25px; }
+.gfr-panel .gfr-clear[hidden] { display:none; }
+.gfr-panel[data-state="on"] .gfr-toggle {
+  background: var(--gfr-accent); border-color:var(--gfr-accent); color:white;
+}
+.gfr-panel[data-state="waiting"] .gfr-toggle[aria-pressed="true"] {
+  outline:1px solid #c29735; outline-offset:-1px;
+}
+.gfr-panel[data-state="error"] .gfr-status { color:var(--color-level-error,#cc5454); }
+.gfr-status { font-size:.67rem; opacity:.9; overflow-wrap:anywhere; }
