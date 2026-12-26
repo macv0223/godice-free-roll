@@ -4,10 +4,12 @@ import assert from "node:assert/strict";
 test("Foundry/GoDice/DSN integration with mocked v14 runtime", async () => {
   const listeners = new Map(), settings = new Map(), defs = new Map(), messages = [], windowEvents = new Map();
   const call = (hook,...args) => {
+    let allowed=true;
     for (const listener of listeners.get(hook) ?? []) {
-      listener.fn(...args);
+      if(listener.fn(...args)===false)allowed=false;
       if (listener.once) listeners.set(hook,listeners.get(hook).filter(l=>l!==listener));
     }
+    return allowed;
   };
   const on=(hook,fn,once=false)=> {
     if (!listeners.has(hook)) listeners.set(hook,[]);
@@ -31,7 +33,7 @@ test("Foundry/GoDice/DSN integration with mocked v14 runtime", async () => {
     async toMessage(data,options){messages.push({roll:this,data,options});}
   }
   const connection={isConnected:true,connectedDice:new Map([["die",{shell:"D20"}]])};
-  globalThis.Hooks={once:(h,fn)=>on(h,fn,true),on:(h,fn)=>on(h,fn)};
+  globalThis.Hooks={once:(h,fn)=>on(h,fn,true),on:(h,fn)=>on(h,fn),off:(h,id)=>listeners.set(h,listeners.get(h).filter((_,i)=>i!==id-1))};
   globalThis.game={
     ready:true, user:{id:"user",isGM:true,name:"GM"}, world:{id:"test"},
     settings:{
@@ -43,7 +45,7 @@ test("Foundry/GoDice/DSN integration with mocked v14 runtime", async () => {
   };
   settings.set("godice.websocketurl","ws://192.168.1.5:8596");
   settings.set("core.messageMode","public");
-  globalThis.foundry={dice:{Roll,terms:{Die,OperatorTerm}},documents:{ChatMessage:{getSpeaker:()=>({alias:"GM",actor:"A"})}}};
+  globalThis.foundry={dice:{Roll,terms:{Die,OperatorTerm}},documents:{ChatMessage:{getSpeaker:()=>({alias:"GM",actor:"A"}),create:async (data,options)=>messages.push({data,options})}}};
   globalThis.ui={notifications:{info(){},warn(){},error(){}}};
   globalThis.document={querySelectorAll:()=>[]};
   globalThis.window={addEventListener:(name,fn)=>windowEvents.set(name,fn)};
@@ -89,5 +91,42 @@ test("Foundry/GoDice/DSN integration with mocked v14 runtime", async () => {
     await api.disable();await flush();
     call("godice-roll-ended",{die:{id:"F",shell:"D6",value:3}});
     await flush();assert.equal(messages.length,3);
+
+    // End-to-end linked damage: token -> dropdown/API -> GoDice events ->
+    // native damage template and typed chat card.
+    game.system={id:"dnd5e",version:"6.1.0"};game.i18n={localize:s=>s};
+    globalThis.CONFIG={DND5E:{}};
+    class PhysicalTestDie {
+      constructor(data){Object.assign(this,data);this.minValue=1;this.results??=[];}
+      toJSON(){return {faces:this.faces,number:this.number,method:this.method,results:this.results};}
+      async roll(){assert.fail("Unexpected random roll");}
+    }
+    class DamageRoll {
+      constructor(data){this.data=data;this.options={type:"fire",isCritical:false};this.formula="2d6 + 3";this.terms=[
+        new PhysicalTestDie({faces:6,number:2,method:"godice",results:[]}),{isDeterministic:true,number:3}];}
+      toJSON(){return this.data;}
+      static fromData(data){return new DamageRoll(data);}
+      get dice(){return this.terms.filter(t=>t instanceof PhysicalTestDie);}
+      async evaluate(options){assert.equal(options.allowInteractive,false);for(let i=0;i<2;i++)await this.dice[0].roll();this.total=this.dice[0].results.reduce((n,r)=>n+r.result,3);}
+      static async toMessage(rolls,data,{rollMode}){return {...data,rolls,whisper:rollMode==="gm"?["GM"]:[],blind:false};}
+    }
+    const activity={id:"burn",name:"Burn",type:"damage",damage:{parts:[{}]},async rollDamage(c,d,m){
+      assert.equal(c.evaluate,false);assert.equal(call("dnd5e.postRollConfiguration",[new DamageRoll({})],
+        {...c,subject:this},d,{data:{flavor:"Burn",type:"damage",system:{activity:"burn"}}}),false);
+    }};
+    const actor={type:"npc",isOwner:true,uuid:"Actor.A",system:{},items:new Map([["spell",{id:"spell",name:"Fire Bolt",type:"spell",system:{activities:new Map([["burn",activity]])}}]])};
+    const token={name:"Mage",actor,document:{uuid:"Scene.S.Token.A"}};
+    globalThis.canvas={tokens:{controlled:[token]}};
+    await api.enable();await flush();call("controlToken");
+    assert.ok(api.availableActions().some(a=>a.id==="damage:spell:burn"));
+    assert.equal(api.selectAction("damage:spell:burn"),true);await flush();
+    assert.match(api.status().damagePrompt,/2d6/);
+    call("godice-roll-ended",{die:{id:"d6a",shell:"D6",value:5}});
+    await flush();assert.equal(messages.length,3);assert.equal(api.status().damageDice,1);
+    call("godice-roll-ended",{die:{id:"d6b",shell:"D6",value:4}});
+    await flush();assert.equal(messages.length,4);assert.equal(messages[3].data.type,"damage");
+    assert.equal(messages[3].data.rolls[0].total,12);assert.equal(messages[3].data.rolls[0].dice[0].method,"digital");
+    assert.equal(messages[3].data.flags["dice-so-nice"].interactive,false);
+    assert.equal(messages[3].options.messageMode,"gm");
   } finally {windowEvents.get("pagehide")();}
 });

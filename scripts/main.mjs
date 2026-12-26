@@ -1,10 +1,14 @@
-import {FreeRollEngine, normalizeVisibility} from "./engine.mjs";
+import {FreeRollEngine, normalizeVisibility, contextKey} from "./engine.mjs";
 import {buildPhysicalRoll} from "./roll-adapter.mjs";
+import {TokenSelection, eligibleToken, buildOptions, RAW} from "./linked-selection.mjs";
+import {LinkedSession, captureNative, evaluatePhysical, publishLinked} from "./linked-roll.mjs";
+import {DamageSession} from "./damage-roll.mjs";
 import {TabLease} from "./lease.mjs";
 
 const ID = "godice-free-roll";
 const PREFIX = "[GoDice Free Roll]";
-let engine, lease, interval;
+let engine, lease, interval, selection, linked, damage;
+const lastAttacks = new Map();
 let lastNotice = new Map();
 const panels = new Set();
 
@@ -12,7 +16,7 @@ const get = key => game.settings.get(ID,key);
 const set = (key,value) => game.settings.set(ID,key,value);
 const GoDice = () => game.modules.get("godice");
 const conn = () => GoDice()?.api?.connection;
-const Chat = () => foundry.documents.ChatMessage;
+const Chat = () => globalThis.CONFIG?.ChatMessage?.documentClass ?? foundry.documents.ChatMessage;
 const BaseRoll = () => foundry.dice.Roll;
 
 function notice(message, type = "info") {
@@ -43,9 +47,53 @@ function speaker() {
     ? {alias:game.user.name}
     : Chat().getSpeaker();
 }
+function selectedToken() {
+  return eligibleToken(globalThis.canvas?.tokens?.controlled,game.system?.id,game.system?.version);
+}
+function syncSelection(force = false) {
+  if (!selection) return;
+  const token = selectedToken();
+  const options = buildOptions(token?.actor,globalThis.CONFIG?.DND5E,s=>game.i18n.localize(s));
+  if (selection.sync(token?.document.uuid ?? null,options,get("tokenBehavior"),force)) {
+    engine?.cancel("Discarded queued dice after token or action changed.");
+    linked?.cancel("Discarded unfinished check after token or action changed.");
+    damage?.cancel("Discarded unfinished damage after token or action changed.");
+  }
+}
+function discard(reason) {
+  engine?.cancel(reason);
+  linked?.cancel(reason);
+  damage?.cancel(reason);
+}
 function context() {
-  const {scene, actor, token, alias} = speaker() ?? {};
-  return {mode:visibility(), speaker:{scene,actor,token,alias}};
+  const token = selectedToken();
+  const choice = token?.document.uuid === selection?.key ? selection.choice : null;
+  const selectedSpeaker = choice ? Chat().getSpeaker({token:token.document,actor:token.actor}) : speaker();
+  const {scene, actor, token:tokenId, alias} = selectedSpeaker ?? {};
+  return {mode:visibility(), speaker:{scene,actor,token:tokenId,alias},
+    tokenKey:token?.document.uuid ?? null, choice};
+}
+function attackKey(ctx) {return JSON.stringify([ctx.tokenKey,ctx.choice?.itemId,ctx.choice?.activityId]);}
+function prepareLinked(ctx) {
+  const token=selectedToken();
+  if (!token || token.document.uuid!==ctx.tokenKey) throw new Error("Token selection changed");
+  const remembered=ctx.choice?.method==="rollDamage"?lastAttacks.get(attackKey(ctx)):null;
+  return captureNative(token.actor,ctx.choice,Hooks,game.system.version,remembered);
+}
+function primeDamage() {
+  if (!damage || !eligible() || nativePending() || selection?.choice?.method!=="rollDamage") return;
+  const ctx=context(),key=contextKey(ctx);
+  if (ctx.choice?.method!=="rollDamage")return;
+  void damage.prime(ctx,()=>eligible()&&!nativePending()&&contextKey(context())===key);
+}
+function chooseAction(id) {
+  syncSelection();
+  if (!selection.choose(id)) return false;
+  discard("Discarded queued dice after the selected check changed.");
+  void set("tokenSelections",selection.memory).catch(console.error);
+  updatePanels();
+  primeDamage();
+  return true;
 }
 function endpoint() {
   try { return String(game.settings.get("godice","websocketurl") ?? "").trim(); }
@@ -76,11 +124,13 @@ async function toggle() {
   catch (e) { console.error(PREFIX,e); notice("Could not update free-roll preference.", "error"); }
 }
 function clearBatch() {
-  if (engine?.count) engine.cancel();
+  discard();
   updatePanels();
 }
 
 async function post(dice, ctx, valid) {
+  if (ctx.choice?.method==="rollDamage") return damage.accept(dice,ctx,valid);
+  if (ctx.choice) return linked.accept(dice,ctx,valid);
   const roll = await buildPhysicalRoll(dice,{RollClass:BaseRoll(),
     Die:foundry.dice.terms.Die, OperatorTerm:foundry.dice.terms.OperatorTerm});
   if (!valid()) {
@@ -121,11 +171,17 @@ function createPanel(doc) {
       </select>
       <button type="button" data-gfr="clear" class="gfr-clear" title="Discard queued physical dice" aria-label="Discard queued physical dice" hidden><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
     </div>
+    <div class="gfr-action-row">
+      <label data-gfr="actor" >Roll for selected token</label>
+      <select data-gfr="action" aria-label="Physical roll check, attack or damage"></select>
+    </div>
+    <div data-gfr="damage" class="gfr-damage" role="status" aria-live="polite" hidden></div>
     <div data-gfr="status" class="gfr-status" role="status" aria-live="polite"></div>`;
   el.querySelector('[data-gfr="toggle"]').addEventListener("click",toggle);
   el.querySelector('[data-gfr="visibility"]').addEventListener("change",e => {void set("visibility",e.currentTarget.value).catch(console.error);});
   el.querySelector('[data-gfr="grouping"]').addEventListener("change",e => {void set("groupMs",Number(e.currentTarget.value)).catch(console.error);});
   el.querySelector('[data-gfr="clear"]').addEventListener("click",clearBatch);
+  el.querySelector('[data-gfr="action"]').addEventListener("change",e => chooseAction(e.currentTarget.value));
   // Avoid interacting with Foundry's chat form when changing our settings.
   el.addEventListener("keydown",e => { if (e.key === "Enter") e.stopPropagation(); });
   return el;
@@ -166,17 +222,55 @@ function updatePanels() {
     const groupSelect = panel.querySelector('[data-gfr="grouping"]');
     modeSelect.value = get("visibility");
     groupSelect.value = String(get("groupMs"));
-    panel.querySelector('[data-gfr="clear"]').hidden = !count;
+    const action = panel.querySelector('[data-gfr="action"]');
+    const token = selectedToken();
+    const tokenLabel = panel.querySelector('[data-gfr="actor"]');
+    tokenLabel.textContent = token ? token.name : game.system?.id !== "dnd5e" ? "Linked checks require D&D5e" : "Select one owned PC or NPC token";
+    const signature = selection?.signature ?? "";
+    if (action.dataset.signature !== signature || !action.options.length) {
+      const doc = action.ownerDocument;
+      const raw = doc.createElement("option");
+      raw.value = RAW;
+      raw.textContent = "Raw physical roll";
+      action.replaceChildren(raw);
+      const groups = new Map();
+      for (const choice of selection?.options ?? []) {
+        if (!groups.has(choice.group)) {
+          const group = doc.createElement("optgroup");
+          group.label = choice.group;
+          groups.set(choice.group,group);
+          action.append(group);
+        }
+        const entry = doc.createElement("option");
+        entry.value = choice.id;
+        entry.textContent = choice.name;
+        groups.get(choice.group).append(entry);
+      }
+      action.dataset.signature = signature;
+    }
+    action.value = selection?.selected ?? RAW;
+    action.disabled = !allowed() || !token || !selection?.options.length;
+    groupSelect.disabled = Boolean(selection?.choice);
+    panel.querySelector('[data-gfr="clear"]').hidden = !count && !linked?.count && !damage?.count;
     const modeLabel = visibility().toUpperCase();
-    const msg = label + (active ? " · " + modeLabel : "") + (count ? " · Queued " + count : "") + dsn;
+    const isDamage=selection?.choice?.method==="rollDamage";
+    const damageElement=panel.querySelector('[data-gfr="damage"]');
+    damageElement.hidden=!isDamage;
+    const damageText=isDamage?(damage?.prompt||"Roll the selected damage dice"):"";
+    if(damageElement.textContent!==damageText)damageElement.textContent=damageText;
+    const prompt = isDamage ? "" : linked?.pending ? " · Roll another d20 (" + linked.count + " received)" :
+      selection?.choice ? " · Roll a physical d20" : "";
+    const msg = label + (active ? " · " + modeLabel : "") + (count ? " · Queued " + count : "") + prompt + dsn;
     const statusElement = panel.querySelector('[data-gfr="status"]');
     if (statusElement.textContent !== msg) statusElement.textContent = msg;
   }
 }
 function preferencesChanged() {
-  engine?.cancel("Discarded queued dice after free-roll preferences changed.");
+  discard("Discarded queued dice after free-roll preferences changed.");
+  syncSelection();
   syncLease();
   mount();
+  primeDamage();
 }
 function register() {
   const common = {scope:"client", config:true, onChange:preferencesChanged};
@@ -188,24 +282,67 @@ function register() {
   game.settings.register(ID,"groupMs",{...common,type:Number,default:0,
     name:"Group physical dice",hint:"Combine different dice that finish within the selected quiet interval. Each die is independent by default.",
     choices:{0:"Off — immediate",500:"0.5 seconds",1000:"1 second",1500:"1.5 seconds",2500:"2.5 seconds"}});
+  game.settings.register(ID,"tokenBehavior",{...common,type:String,default:"reset",
+    name:"When changing tokens",hint:"Reset to a raw roll, or restore the last check, attack or damage for the selected token on this client.",
+    choices:{reset:"Reset to raw physical roll",remember:"Remember each token's last selection"},
+    onChange:()=>{ syncSelection(true); preferencesChanged(); }});
+  game.settings.register(ID,"tokenSelections",{scope:"client",config:false,type:Object,default:{}});
   game.settings.register(ID,"speaker",{...common,type:String,default:"selected",
     name:"Roll speaker",hint:"Use current token/character speaker, or your user name.",
     choices:{selected:"Current Foundry speaker",user:"My user name"}});
   game.settings.register(ID,"showPanel",{...common,type:Boolean,default:true,
-    name:"Chat control bar",hint:"Show the free-roll toggle, visibility, grouping, and connection status above chat input."});
+    name:"Chat control bar",hint:"Show the free-roll toggle, visibility, grouping, token check/attack/damage selector, and connection status above chat input."});
   game.settings.register(ID,"allowPlayers",{scope:"world",config:true,type:Boolean,default:true,
     name:"Allow player free rolling",hint:"Permit non-GM clients to enable their own physical free rolls. This is a client cooperation control, not an anti-cheat mechanism.",
     onChange:preferencesChanged});
 }
 Hooks.once("init",register);
 Hooks.once("ready",() => {
+  selection = new TokenSelection(get("tokenSelections"));
+  linked = new LinkedSession({
+    capture:prepareLinked,
+    evaluate:evaluatePhysical,
+    publish:async(captured,roll,ctx,valid)=>{
+      const posted=await publishLinked(captured,roll,ctx,valid,Chat());
+      if(posted&&captured.attack) {
+        lastAttacks.set(attackKey(ctx),{ability:roll.options.ability,attackMode:roll.options.attackMode,ammunition:roll.options.ammunition??""});
+        if(lastAttacks.size>200)lastAttacks.delete(lastAttacks.keys().next().value);
+      }
+      return posted;
+    },
+    notify:notice,changed:updatePanels
+  });
+  damage=new DamageSession({capture:prepareLinked,
+    publish:(captured,rolls,ctx,valid)=>publishLinked(captured,rolls,ctx,valid,Chat()),
+    notify:notice,changed:updatePanels});
   lease = new TabLease(navigator.locks,updatePanels);
-  engine = new FreeRollEngine({eligible,nativePending,context,delay:()=>get("groupMs"),publish:post,notify:notice,changed:updatePanels});
-  Hooks.on("godice-roll-started",event => engine.start(event));
-  Hooks.on("godice-roll-ended",event => engine.end(event));
+  engine = new FreeRollEngine({eligible,nativePending,context,delay:()=>selection.choice?0:get("groupMs"),publish:post,notify:notice,changed:updatePanels});
+  syncSelection();
+  Hooks.on("godice-roll-started",event => {syncSelection();engine.start(event);});
+  Hooks.on("godice-roll-ended",event => {
+    syncSelection();
+    if (nativePending()) {linked.cancel("Discarded unfinished check because a requested roll started.");damage.cancel("Discarded unfinished damage because a requested roll started.");}
+    engine.end(event);
+  });
+  Hooks.on("controlToken",()=>{syncSelection();updatePanels();primeDamage();});
+  Hooks.on("canvasReady",()=>{syncSelection();updatePanels();primeDamage();});
+  Hooks.on("targetToken",(user)=>{if(user?.id===game.user.id&&damage.active){discard("Target changed; roll damage again.");primeDamage();}});
+  // Recalculate options when skills or available attacks change. Pending checks
+  // must not retain modifiers from an actor that has since been edited.
+  const actorChanged = doc => {
+    const actor = doc?.documentName==="Actor" ? doc : doc?.actor ?? doc?.parent?.actor ?? doc?.parent;
+    if (actor?.uuid && actor.uuid===selectedToken()?.actor?.uuid) {
+      lastAttacks.clear();
+      if (linked.count||damage.active) discard("Character changed; roll the check or damage again.");
+    }
+    syncSelection();updatePanels();primeDamage();
+  };
+  for (const hook of ["updateActor","createItem","updateItem","deleteItem","createActiveEffect","updateActiveEffect","deleteActiveEffect"])
+    Hooks.on(hook,actorChanged);
+  Hooks.on("updateToken",doc=>{if(doc?.uuid===selectedToken()?.document?.uuid&&damage.active){discard("Token changed; roll damage again.");primeDamage();}});
   Hooks.on("godice-die-updated",() => {syncLease();updatePanels();});
   Hooks.on("godice-die-disconnected",() => {
-    if (!connected()) engine.cancel();
+    if (!connected()) discard();
     updatePanels();
   });
   Hooks.on("clientSettingChanged",() => {updatePanels();});
@@ -215,26 +352,33 @@ Hooks.once("ready",() => {
   });
   Hooks.on("changeSidebarTab",() => mount());
   interval = setInterval(() => {
-    if (!connected() && engine.count) engine.cancel();
-    if (nativePending() && engine.count) engine.cancel("Discarded queued free dice because a requested roll started.");
+    if (!eligible() && (engine.count || linked.count || damage.active)) discard();
+    if (nativePending() && (engine.count || linked.count || damage.active)) discard("Discarded queued free dice because a requested roll started.");
+    syncSelection();
+    linked.expire();
+    damage.expire();
     syncLease();
     mount();
+    primeDamage();
   },1200);
   window.addEventListener("pagehide",() => {
-    engine.cancel();
+    discard();
     lease.stop();
     clearInterval(interval);
   },{once:true});
   syncLease();
   mount();
+  primeDamage();
   // Expose minimal, read-only diagnostics and explicit controls for macro users.
   game.modules.get(ID).api = Object.freeze({
     status:() => ({state:status()[0], label:status()[1], connected:connected(),
       enabled:requested(), dice:conn()?.connectedDice?.size ?? 0, queued:engine.count,
-      visibility:visibility(), activeTab:Boolean(lease?.held), nativePending:nativePending()}),
+      visibility:visibility(), action:selection.selected, token:selection.key, physicalD20s:linked.count, damageDice:damage.count, damagePrompt:damage.prompt, activeTab:Boolean(lease?.held), nativePending:nativePending()}),
     enable:()=>set("enabled",true),
     disable:()=>set("enabled",false),
     toggle,
+    availableActions:()=>selection.options.map(({id,name,group})=>({id,name,group})),
+    selectAction:chooseAction,
     discard:clearBatch
   });
   console.info(PREFIX,"Ready; enable free rolling in Module Settings or the chat controls.");

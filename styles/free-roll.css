@@ -29,3 +29,8 @@
 }
 .gfr-panel[data-state="error"] .gfr-status { color:var(--color-level-error,#cc5454); }
 .gfr-status { font-size:.67rem; opacity:.9; overflow-wrap:anywhere; }
+.gfr-action-row { display:flex; flex-direction:column; gap:2px; min-width:0; }
+.gfr-action-row label { font-size:.69rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.gfr-panel .gfr-action-row select { width:100%; flex:auto; }
+.gfr-damage { font-size:.72rem; line-height:1.35; padding:4px 6px; border-left:2px solid var(--gfr-accent); overflow-wrap:anywhere; background:color-mix(in srgb, var(--gfr-accent) 7%, transparent); }
+.gfr-damage[hidden] { display:none; }

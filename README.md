@@ -1,5 +1,5 @@
 # GoDice Free Roll
-## Private Foundry VTT companion module — v1.0.0
+## Foundry VTT companion module — v1.2.0
 
 Roll connected physical GoDice at the table, without requesting a roll in Foundry first. The module listens to the existing official GoDice connection, posts the exact detected values as a native Foundry ChatMessage, and supplies ordinary digital-display roll terms to Dice So Nice so it can render matching 3D dice. The chat entry is clearly labelled **GoDice — Physical Roll**.
 
@@ -15,7 +15,7 @@ This is a standalone module. It does not replace, fork, or modify the official G
 
 ## Install on The Forge
 
-1. Download the supplied GoDice-Free-Roll-v1.0.0.zip to the computer.
+1. Download the supplied GoDice-Free-Roll-v1.2.0.zip to the computer.
 2. In the Forge dashboard, open **My Foundry / Games Configuration**.
 3. Under **Table Tools**, choose **Summon Import Wizard**.
 4. Select the ZIP from your computer as a local package. If offered, turn off **Install found packages from the Bazaar** for this upload; this is a custom package, not the official GoDice module.
@@ -49,7 +49,33 @@ The default is OFF on first install so there are no unexpected public posts. You
 - Want to use the original GoDice prompts for attacks, saves, checks and damage? Keep the desired core dice providers set to GoDice. If a native resolver is waiting, this module lets it handle the physical roll instead of posting another chat roll.
 - Use **Free roll OFF** for normal official-module behavior. This does not change your core dice configuration or disconnect the mobile app.
 
-Free rolls are raw dice, not character-sheet attacks, saves or damage calculations. The hardware cannot infer which action, ability, target, advantage, or modifier you meant. Use ordinary sheet/chat rolls for that automation.
+### Token-linked D&D5e rolls (new in v1.1)
+
+1. Select exactly one owned PC or NPC token on the canvas.
+2. In the new **chat action dropdown**, choose a skill, ability check, saving throw, or an attack or damage activity from that actor's items. Raw physical roll is the default.
+3. For a check, save or attack, roll your physical d20. Its measured value is supplied to D&D5e's own roll calculation and native chat card. The skill menu displays the actor's assigned ability, including reassigned skills.
+4. If the system requires additional physical d20s because of advantage, disadvantage, or a reroll, the panel says **Roll another d20**. Throw again. X cancels an incomplete roll.
+5. Keep the action selected to repeat it. For damage rolls, see the next section. To reset or restore a selection when switching tokens, use **Configure Settings → Module Settings → GoDice Free Roll → When changing tokens**. Reset (default) selects Raw physical roll on every token change; Remember restores each individual token's last valid selection, on this client.
+6. Selecting no token, multiple tokens, an unowned actor, or an unsupported system leaves raw rolling available.
+
+The linked workflow is designed for the native D&D5e 5.3+/6.x roll-configuration API on Foundry 14. The actor's system calculates proficiency, expertise, ability modifiers, native effects and conditional bonuses; non-d20 bonus dice are evaluated digitally, while any additional primary d20s require physical throws. Attack rolls use the native activity's configured/default ability, including spell attacks and finesse weapons. This is **an attack roll only**, not an item-use or damage automation: it does not expend ammunition, spell slots or resources, and does not invoke the system's post-use automation. Other modules that depend on the final native roll hooks may need explicit integration. For full resource-consuming item use, use the normal Foundry activity workflow. Damage rolls are available separately as described below. Native modifiers (such as minimum skill results) may adjust the effective number shown by the system. If the system cannot prepare or evaluate a valid physical roll, no replacement random d20 is posted.
+
+### Linked damage rolls (new in v1.2)
+
+Select an owned PC or NPC token and choose **Damage rolls** from the chat dropdown. All damage-bearing weapon, spell and NPC activities are listed separately from their attack rolls. Save-based damage spells (e.g. Fireball) are included even when no attack roll exists.
+
+- The panel prepares the system's **actual native damage formula** and displays both the formula and the dice still required.
+- Roll the indicated physical dice. For example, a sword with a configured 1d8 + 5 damage formula and a physical 6 posts **11 damage**. A Fireball requiring 8d6 posts only when all eight actual d6 results have arrived, including repeated throws of the same die.
+- Mixed denominations are accepted in any denomination order. If multiple damage parts use the same denomination, roll each part's dice in the displayed formula order; the first results of that face are assigned to the first native part. Rerolls may need additional physical results of the same face. Different damage types remain independent native DamageRolls in the same chat message.
+- The native formula supplies the ability, magical item bonus, damage bonuses, damage type and available rule modifiers. It does not add a damage ability bonus to a spell unless the system's configured formula calls for it.
+- **Critical damage** is an explicit separate selection for eligible activities. It uses the native critical-damage rules (including configured critical settings and bonus dice). It is not inferred from a natural 20 because that would risk reusing a previous attack's critical state.
+- For weapons with different native attack modes, explicit mode-specific damage choices are also available. The ordinary Damage option uses the most recent linked attack's valid ability/mode/ammunition when available, otherwise the activity's native last/default configuration. Explicit mode choices override the default.
+- **Upcast spell damage** options are available for leveled spells whose native damage parts specify slot-level scaling. Select the desired casting level (up to 9); the regular damage choice uses the native base/current scaling. Cantrips retain native character-level scaling. Spell slots are not consumed.
+- The selected damage action stays active after a completed roll so you can repeat it without another click. Change the dropdown to Raw to roll unrelated dice. Wrong denominations are ignored with a warning. Use X to cancel partially collected damage. An incomplete roll expires after 45 seconds of inactivity; switching tokens or actions, changing targets, editing the actor, or starting a native requested roll discards the pending damage.
+- This remains a **roll-only** companion: no automatic application of damage to targets, consumption of spell slots, ammunition, item charges or other resources. Native damage chat cards retain damage types and the normal D&D5e controls; ordinary damage application and saving throw handling remain the GM/system's responsibility.
+- Only supported ordinary physical dice and native flat dice formulas with deterministic arithmetic are bound. Purely fixed damage, unsupported nested/random formula structures, unsupported denominations and excessive requests are directed to the regular Foundry workflow. All required damage dice must be physically rolled; no random fallback is substituted. Rerolls and other native rules can change the effective shown result, as in regular D&D5e rolls.
+
+Raw rolling remains available in other game systems. Linked checks/attacks accept d20s; linked damage accepts the dice specified by the selected activity.
 
 ## Controls
 
@@ -63,7 +89,8 @@ Free rolls are raw dice, not character-sheet attacks, saves or damage calculatio
 | Self only | Private rehearsal/testing, visible only to you. |
 | Each die | Each finished die posts immediately. The default. |
 | Group 0.5s / 1s / 1.5s / 2.5s | Merge different dice settling within a quiet interval into one formula and sum. A repeat throw of the same physical die starts another batch. |
-| X (while queued) | Discard buffered dice before they post. |
+| Action dropdown | Raw physical roll, or a token's skill check, ability check, saving throw, individual attack or damage activity. |
+| X (while queued) | Discard buffered dice or an unfinished linked check/damage roll. |
 
 Settings also allow current token / active speaker versus user-name speaker, hiding the chat control bar, and a GM world setting permitting players to enable their own free rolls. The player setting is a cooperation control, not an anti-cheat system.
 
@@ -89,7 +116,7 @@ If the bar does not appear due to a Foundry UI build or a chat replacement modul
 game.modules.get("godice-free-roll").api.status()
 ```
 
-The API also exposes enable(), disable(), toggle() and discard(). No private endpoint or die values are included in status.
+The API also exposes enable(), disable(), toggle(), discard(), availableActions() and selectAction(id). No private endpoint or die values are included in status.
 
 If results do not animate, first verify Dice So Nice works on a normal digital roll and that its dice visibility is not hidden. Also test the supplied module with only GoDice, Dice So Nice and this companion enabled. Check the console for [GoDice Free Roll] errors. Do not weaken browser security settings for this companion.
 
@@ -103,6 +130,17 @@ If a verified physical chat result cannot be created, the module refuses to post
 - [ ] Switch to public and confirm a second player with DSN enabled sees the matching animation.
 - [ ] Switch to GM-only and blind: confirm a non-GM client cannot see the protected result or animation.
 - [ ] Set grouping to 1s; roll distinct dice together, verify the sum and all individual faces.
+- [ ] Select an owned character, select Stealth (Dexterity), physically roll a d20, and verify the total matches the sheet.
+- [ ] Reassign a skill's ability, reopen the dropdown, and verify its new ability and modifier.
+- [ ] Select an NPC attack and verify its attack bonus and exact physical d20. Confirm no ammo or other resources are consumed.
+- [ ] Give an actor native advantage/disadvantage, verify the module waits for two actual d20 results and preserves the correct kept/discarded result.
+- [ ] Switch between tokens in Reset and Remember modes, including during an unfinished advantage roll. Verify the prior token's roll is discarded.
+- [ ] Select a weapon's normal damage and roll its physical dice; verify the total and damage type match the sheet formula.
+- [ ] Select critical damage and verify the number of physical dice matches the native critical mode.
+- [ ] Select a mixed-damage weapon/spell; roll each required denomination and verify one chat card appears only upon completion.
+- [ ] Select a save-based damage spell and an upcast version; verify its native formula, damage type and dice count.
+- [ ] Switch token during partial damage, then select damage on another token; verify old values cannot leak into the new roll.
+- [ ] Test wrong denominations, rerolls, the discard button, and GM/blind damage visibility.
 - [ ] Trigger a native requested GoDice roll; verify no duplicate free-roll message.
 - [ ] Turn off Free roll, roll a die, and confirm no free-roll message appears.
 - [ ] Refresh and verify the chosen enabled preference is retained.
@@ -117,9 +155,11 @@ The package contains the original companion source and self-contained tests (Nod
 node --test tests/*.test.mjs
 ```
 
-The capture engine, duplicate handling, grouping, privacy modes, exact-result roll construction/fallback and tab lock behavior were tested using unit tests and a simulated Foundry v14 environment. The package targets Foundry v14; it has **not** been exercised against the actual Foundry runtime, your Forge world, a connected GoDice device or a live Dice So Nice renderer. Live hardware, popup placement, installed game-system interaction and visibility/animation tests remain necessary before live sessions. The manifest does not claim a verified core version for this reason.
+The capture engine, duplicate handling, grouping, privacy modes, exact-result roll construction/fallback and tab lock behavior were tested using unit tests and a simulated Foundry v14 environment (47 tests). The new linked feature also has tests for assigned ability mapping, actor-specific actions, token reset/remember and stale-roll cancellation, native capture isolation, physical advantage/disadvantage/rerolls, restricted chat rolls, native damage formula capture, multi-part and mixed face damage, critical dice, bonus modifiers, wrong dice, upcast and weapon mode choices, stale damage and end-to-end simulated linked damage. The package targets Foundry v14; it has **not** been exercised against the actual Foundry runtime, your Forge world, a connected GoDice device or a live Dice So Nice renderer. Live hardware, popup placement, installed game-system interaction and visibility/animation tests remain necessary before live sessions. The manifest does not claim a verified core version for this reason.
 
 API references consulted:
+- https://github.com/foundryvtt/dnd5e/tree/release-6.1.0/module/dice
+- https://github.com/foundryvtt/dnd5e/tree/release-5.3.0/module/dice
 - https://foundryvtt.com/packages/godice
 - https://github.com/ParticulaCode/FoundryVTT-GoDice/blob/main/scripts/dice-connection.mjs
 - https://github.com/ParticulaCode/FoundryVTT-GoDice/blob/main/scripts/godice.mjs

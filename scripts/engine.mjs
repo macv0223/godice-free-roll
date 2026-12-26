@@ -40,7 +40,8 @@ export function groupDice(dice) {
 export function contextKey(context) {
   return JSON.stringify([context.mode, context.speaker?.scene ?? null,
     context.speaker?.actor ?? null, context.speaker?.token ?? null,
-    context.speaker?.alias ?? null]);
+    context.speaker?.alias ?? null, context.tokenKey ?? null,
+    context.choice?.id ?? null, context.choice?.ability ?? null]);
 }
 
 /** Debounces finished rolls, suppresses repeated transmissions, and yields to requested rolls.
@@ -56,6 +57,7 @@ export class FreeRollEngine {
     this.timer = null;
     this.lastEnd = new Map();
     this.rolling = new Map();
+    this.rollContexts = new Map();
     this.generation = 0;
     this.chain = Promise.resolve();
   }
@@ -65,7 +67,12 @@ export class FreeRollEngine {
   start(event) {
     const id = event?.die?.id;
     if (id != null) {
-      this.rolling.set(String(id), this.now());
+      const key = String(id), now = this.now();
+      if (!this.rolling.has(key) || now-this.rolling.get(key)>30000) {
+        this.rollContexts.set(key, {key:contextKey(this.context()), generation:this.generation});
+        if (this.rollContexts.size > 128) this.rollContexts.delete(this.rollContexts.keys().next().value);
+      }
+      this.rolling.set(key, now);
       if (this.rolling.size > 128) this.rolling.delete(this.rolling.keys().next().value);
     }
     // If the user's next throw starts while a batch is waiting, extend the idle
@@ -76,9 +83,13 @@ export class FreeRollEngine {
   }
 
   end(event) {
-    if (!this.eligible()) return false;
+    const id = event?.die?.id == null ? null : String(event.die.id);
+    const beganContext = id === null ? null : this.rollContexts.get(id);
+    if (id !== null) this.rollContexts.delete(id);
+    if (!this.eligible()) { if(id !== null) this.rolling.delete(id); return false; }
     // The official GoDice resolver receives the same event. Never make a bonus roll.
     if (this.nativePending()) {
+      if (id !== null) this.rolling.delete(id);
       this.cancel("Discarded queued free dice because Foundry is resolving a requested roll.");
       return false;
     }
@@ -101,6 +112,10 @@ export class FreeRollEngine {
     }
 
     const ctx = this.context();
+    if (beganContext && (beganContext.key!==contextKey(ctx) || beganContext.generation!==this.generation)) {
+      this.notify("Physical die ignored because the token, action, or roll state changed while it was rolling.","warn");
+      return false;
+    }
     if (this.batchContext && contextKey(ctx) !== contextKey(this.batchContext)) {
       // Do not publish an old public batch after a privacy/speaker change.
       this.cancel("Discarded queued dice after the roll visibility or speaker changed.");
