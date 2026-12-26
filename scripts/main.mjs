@@ -489,7 +489,7 @@ Hooks.once("ready",() => {
   primeDamage();
   // Expose minimal, read-only diagnostics and explicit controls for macro users.
   game.modules.get(ID).api = Object.freeze({
-    status:() => ({moduleVersion:game.modules.get(ID)?.version??"1.3.0",foundryVersion:game.version??null,systemVersion:game.system?.version??null,state:status()[0], label:status()[1], connected:connected(),
+    status:() => ({moduleVersion:game.modules.get(ID)?.version??"1.3.1",foundryVersion:game.version??null,systemVersion:game.system?.version??null,state:status()[0], label:status()[1], connected:connected(),
       enabled:requested(), dice:conn()?.connectedDice?.size ?? 0, queued:engine.count,
       visibility:visibility(), visibilityPreference:visibilityPreference(), action:selection.selected, token:selection.key, physicalD20s:linked.count, damageDice:damage.count, damagePrompt:damage.prompt, advantage, checkDice:check?.plan?.dice??null, awaitingDamage:Boolean(flow), lastError:engine.lastError??null, activeTab:Boolean(lease?.held), nativePending:nativePending()}),
     enable:()=>set("enabled",true),

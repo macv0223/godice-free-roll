@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="t">
+<title id="t">GoDice Free Roll: a crimson twenty-sided die sending a signal</title>
+<rect width="256" height="256" rx="48" fill="#0f0c12"/>
+<g fill="none" stroke="#78ddd2" stroke-width="13" stroke-linecap="round"><path d="M155.6 43.7A112 112 0 0 1 212.3 100.4"/><path d="M166.1 19.9A138 138 0 0 1 236.1 89.9"/></g>
+<g stroke="#d9a441" stroke-width="5" stroke-linejoin="round">
+  <polygon fill="#600b1c" points="68.7,183.2 43.1,206.2 128.7,234.0"/>
+  <polygon fill="#4a0716" points="162.9,163.2 195.6,173.8 128.7,234.0"/>
+  <polygon fill="#da2642" points="98.4,91.6 91.3,58.0 176.9,85.8"/>
+  <polygon fill="#fb475c" points="98.4,91.6 91.3,58.0 24.4,118.2"/>
+  <polygon fill="#b01933" points="68.7,183.2 43.1,206.2 24.4,118.2"/>
+  <polygon fill="#57091a" points="162.9,163.2 195.6,173.8 176.9,85.8"/>
+  <polygon fill="#760f22" points="68.7,183.2 162.9,163.2 128.7,234.0"/>
+  <polygon fill="#f84359" points="98.4,91.6 68.7,183.2 24.4,118.2"/>
+  <polygon fill="#c11c37" points="98.4,91.6 162.9,163.2 176.9,85.8"/>
+  <polygon fill="#d4203d" points="98.4,91.6 68.7,183.2 162.9,163.2"/>
+</g>
+</svg>

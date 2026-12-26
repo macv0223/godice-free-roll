@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.1 — first public release
+- Add module artwork, author links, issue tracker and requirements to the manifest.
+- Install and update from GitHub releases instead of the main branch.
+- Release under the Apache License 2.0, with a NOTICE file carrying the author credit.
+- Rewrite the README for public use and add a guide to the code.
+- No change to how dice are rolled.
+
 ## 1.3.0 — attack to damage, and clear advantage prompts
 - After a linked attack posts, switch to that attack's damage, matching its weapon mode, ability and ammunition, and prompt for the dice. Return to the attack when damage posts.
 - A critical hit (using the attack's own critical range) selects critical damage. A natural 1 stays on the attack. "Missed — back to attack" skips damage. Blind rolls by players do not reveal either outcome.
