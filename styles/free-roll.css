@@ -34,3 +34,7 @@
 .gfr-panel .gfr-action-row select { width:100%; flex:auto; }
 .gfr-damage { font-size:.72rem; line-height:1.35; padding:4px 6px; border-left:2px solid var(--gfr-accent); overflow-wrap:anywhere; background:color-mix(in srgb, var(--gfr-accent) 7%, transparent); }
 .gfr-damage[hidden] { display:none; }
+.gfr-flow-row { display:flex; gap:4px; min-width:0; }
+.gfr-flow-row:not(:has(> :not([hidden]))) { display:none; }
+.gfr-panel .gfr-flow-row select, .gfr-panel .gfr-miss { flex:1 1 auto; width:100%; }
+.gfr-panel .gfr-flow-row [hidden] { display:none; }

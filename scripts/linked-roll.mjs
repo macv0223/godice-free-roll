@@ -32,7 +32,7 @@ export function damageParameters(actor, item, activity, choice, lastAttack) {
   return params;
 }
 
-export async function captureNative(actor, choice, Hooks, systemVersion = "6.1.0", lastAttack=null) {
+export async function captureNative(actor, choice, Hooks, systemVersion = "6.1.0", lastAttack=null, advantage="auto") {
   let subject = actor;
   const isDamage=choice.method==="rollDamage";
   let params=choice.params;
@@ -44,6 +44,15 @@ export async function captureNative(actor, choice, Hooks, systemVersion = "6.1.0
   if (typeof subject?.[choice.method] !== "function") throw new Error("Selected action is missing");
   const marker = "gfrLinked" + (++sequence);
   let captured, captureError;
+  // dnd5e calls this uniquely named hook before it settles the advantage mode,
+  // so an explicit choice replaces the sheet's mode for this request only.
+  const override=!isDamage&&["normal","advantage","disadvantage"].includes(advantage);
+  const preHook="dnd5e.preRoll"+marker[0].toUpperCase()+marker.slice(1);
+  const pre=override?Hooks.on(preHook,config=>{
+    const mode={advantage:advantage==="advantage",disadvantage:advantage==="disadvantage"};
+    Object.assign(config,mode);
+    for(const roll of config.rolls??[])roll.options={...roll.options,...mode};
+  }):null;
   const h = Hooks.on("dnd5e.postRollConfiguration", (rolls, config, _dialog, message) => {
     if (!config?.hookNames?.includes(marker)) return;
     // Always cancel our uniquely marked request, even if serializing its
@@ -69,7 +78,7 @@ export async function captureNative(actor, choice, Hooks, systemVersion = "6.1.0
     await subject[choice.method]({...params, hookNames:[marker], evaluate:false},
       {configure:false}, {create:false});
   } catch(error) { throw atStage("Prepare native roll",error); }
-  finally { Hooks.off("dnd5e.postRollConfiguration",h); }
+  finally { Hooks.off("dnd5e.postRollConfiguration",h);if(override)Hooks.off(preHook,pre); }
   if (!captured) throw atStage("Prepare native roll",captureError??new Error("Native configuration hook was not received"));
   return captured;
 }
@@ -169,8 +178,8 @@ export async function publishLinked(captured, roll, ctx, valid, Chat, runtime=gl
 }
 
 export class LinkedSession {
-  constructor({capture,evaluate,publish,notify=()=>{},changed=()=>{},now=Date.now}) {
-    Object.assign(this,{capture,evaluate,publish,notify,changed,now});
+  constructor({capture,evaluate,publish,notify=()=>{},changed=()=>{},waiting=()=>{},now=Date.now}) {
+    Object.assign(this,{capture,evaluate,publish,notify,changed,waiting,now});
     this.session = null;
   }
   get count() { return this.session?.values.length ?? 0; }
@@ -207,6 +216,7 @@ export class LinkedSession {
       if (result.pending) {
         if (current.values.length >= 10) throw new Error("Physical reroll limit exceeded");
         current.waiting = true;
+        this.waiting?.(current.captured,current.values.length);
         this.changed();
         return;
       }

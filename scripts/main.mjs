@@ -6,12 +6,17 @@ import {LinkedSession, captureNative, evaluatePhysical, publishLinked} from "./l
 import {reconcilePanel} from "./panel-placement.mjs";
 import {DamageSession} from "./damage-roll.mjs";
 import {TabLease} from "./lease.mjs";
+import {ADVANTAGE_CHOICES,d20Plan,checkPrompt,attackOutcome,damageChoice} from "./attack-flow.mjs";
 
 const ID = "godice-free-roll";
 const PREFIX = "[GoDice Free Roll]";
 let engine, lease, interval, selection, linked, damage;
 let pendingVisibility=null, visibilityWrites=Promise.resolve();
 const lastAttacks = new Map();
+let advantage="auto";       // explicit d20 mode for the current action only
+let check=null;             // preview of the selected check: {key,plan}
+let flow=null;              // attack awaiting damage: {token,attackId,damageId,last}
+let completed=null;         // set by a successful post, consumed by post()
 let lastNotice = new Map();
 let chatPanel=null, panelObserver=null, panelFrame=null;
 const panels = new Set();
@@ -79,7 +84,9 @@ function syncSelection(force = false) {
     engine?.cancel("Discarded queued dice after token or action changed.");
     linked?.cancel("Discarded unfinished check after token or action changed.");
     damage?.cancel("Discarded unfinished damage after token or action changed.");
+    advantage="auto";
   }
+  if(flow&&(flow.token!==selection.key||flow.damageId!==selection.selected))flow=null;
 }
 function discard(reason) {
   engine?.cancel(reason);
@@ -92,16 +99,65 @@ function context() {
   const selectedSpeaker = choice ? Chat().getSpeaker({token:token.document,actor:token.actor}) : speaker();
   const {scene, actor, token:tokenId, alias} = selectedSpeaker ?? {};
   return {mode:visibility(), speaker:{scene,actor,token:tokenId,alias},
-    tokenKey:token?.document.uuid ?? null, choice};
+    tokenKey:token?.document.uuid ?? null, choice,
+    advantage:choice&&choice.method!=="rollDamage"?advantage:null};
 }
 function attackKey(ctx) {return JSON.stringify([ctx.tokenKey,ctx.choice?.itemId,ctx.choice?.activityId]);}
 function prepareLinked(ctx) {
   const token=selectedToken();
   if (!token || token.document.uuid!==ctx.tokenKey) throw new Error("Token selection changed");
-  const remembered=ctx.choice?.method==="rollDamage"?lastAttacks.get(attackKey(ctx)):null;
-  return captureNative(token.actor,ctx.choice,Hooks,game.system.version,remembered);
+  const remembered=ctx.choice?.method==="rollDamage"?(flow?.damageId===ctx.choice.id?flow.last:null)??lastAttacks.get(attackKey(ctx)):null;
+  return captureNative(token.actor,ctx.choice,Hooks,game.system.version,remembered,ctx.advantage??"auto");
+}
+/** Ask the system in advance whether this check needs one d20 or several, so
+ * the panel can say so before the first throw. Informational only: the real
+ * roll always captures the actor's current numbers again. */
+function primeCheck() {
+  if(!linked||!eligible()||nativePending()||!selection?.choice||selection.choice.method==="rollDamage"){check=null;return;}
+  const ctx=context(),key=contextKey(ctx);
+  if(check?.key===key)return;
+  const mine=check={key,plan:null};
+  Promise.resolve().then(()=>prepareLinked(ctx)).then(captured=>{
+    if(check!==mine)return;
+    mine.plan=d20Plan(captured);updatePanels();
+  }).catch(error=>console.warn(PREFIX,"Could not preview the selected check",error));
+}
+function setAdvantage(value) {
+  if(!ADVANTAGE_CHOICES.includes(value)||!selection?.choice||selection.choice.method==="rollDamage")return false;
+  if(value===advantage)return true;
+  discard("Discarded unfinished check after the advantage choice changed.");
+  advantage=value;updatePanels();primeDamage();
+  return true;
+}
+/** Change action for the attack sequence. The attack, not this temporary
+ * step, stays the token's remembered selection. */
+function step(id) {
+  if(!selection.choose(id,false))return false;
+  discard();check=null;updatePanels();primeDamage();
+  return true;
+}
+function toDamage(ctx,{roll,captured,last}) {
+  if(!get("attackFlow")||selection.key!==ctx.tokenKey||selection.selected!==ctx.choice.id)return;
+  // A blind roller must not learn the outcome from the next prompt.
+  const hidden=ctx.mode==="blind"&&!game.user.isGM;
+  const {critical,fumble}=hidden?{critical:false,fumble:false}:attackOutcome(roll,captured);
+  if(fumble){notice("Natural 1 — "+ctx.choice.name+" misses. Ready for the next attack.");return;}
+  const next=damageChoice(selection.options,ctx.choice,{mode:last.attackMode,critical});
+  if(!next)return;
+  flow={token:ctx.tokenKey,attackId:ctx.choice.id,damageId:next.id,last};
+  const mine=flow;
+  if(!step(next.id)){flow=null;return;}
+  void Promise.resolve(damage.session?.promise).then(()=>{
+    if(flow===mine)notice((critical?"Critical hit! ":"")+ctx.choice.name+" · "+(damage.prompt||"Roll damage"));
+  });
+}
+function backToAttack() {
+  if(!flow)return false;
+  const {attackId}=flow;flow=null;
+  return step(attackId);
 }
 function primeDamage() {
+  primeCheck();
   if (!damage || !eligible() || nativePending() || selection?.choice?.method!=="rollDamage") return;
   const ctx=context(),key=contextKey(ctx);
   if (ctx.choice?.method!=="rollDamage")return;
@@ -110,6 +166,7 @@ function primeDamage() {
 function chooseAction(id) {
   syncSelection();
   if (!selection.choose(id)) return false;
+  flow=null;advantage="auto";check=null;
   discard("Discarded queued dice after the selected check changed.");
   void set("tokenSelections",selection.memory).catch(console.error);
   updatePanels();
@@ -150,8 +207,17 @@ function clearBatch() {
 }
 
 async function post(dice, ctx, valid) {
-  if (ctx.choice?.method==="rollDamage") return damage.accept(dice,ctx,valid);
-  if (ctx.choice) return linked.accept(dice,ctx,valid);
+  if (ctx.choice) {
+    completed=null;
+    const isDamage=ctx.choice.method==="rollDamage";
+    await (isDamage?damage:linked).accept(dice,ctx,valid);
+    // Switch only after the session has closed and the card really posted.
+    const done=completed;completed=null;
+    if(!done)return;
+    if(isDamage){if(flow?.damageId===ctx.choice.id)backToAttack();}
+    else if(done.captured.attack)toDamage(ctx,done);
+    return;
+  }
   const roll = await buildPhysicalRoll(dice,{RollClass:BaseRoll(),
     Die:foundry.dice.terms.Die, OperatorTerm:foundry.dice.terms.OperatorTerm});
   if (!valid()) {
@@ -196,6 +262,15 @@ function createPanel(doc) {
       <label data-gfr="actor" >Roll for selected token</label>
       <select data-gfr="action" aria-label="Physical roll check, attack or damage"></select>
     </div>
+    <div class="gfr-flow-row">
+      <select data-gfr="advantage" title="d20 mode for this action" aria-label="Advantage or disadvantage" hidden>
+        <option value="auto">Advantage: from sheet</option>
+        <option value="normal">Normal (1 d20)</option>
+        <option value="advantage">Advantage</option>
+        <option value="disadvantage">Disadvantage</option>
+      </select>
+      <button type="button" data-gfr="miss" class="gfr-miss" title="Skip damage and return to the attack" hidden>Missed — back to attack</button>
+    </div>
     <div data-gfr="damage" class="gfr-damage" role="status" aria-live="polite" hidden></div>
     <div data-gfr="status" class="gfr-status" role="status" aria-live="polite"></div>`;
   el.querySelector('[data-gfr="toggle"]').addEventListener("click",toggle);
@@ -203,6 +278,8 @@ function createPanel(doc) {
   el.querySelector('[data-gfr="grouping"]').addEventListener("change",e => {e.stopPropagation();void set("groupMs",Number(e.currentTarget.value)).catch(console.error);});
   el.querySelector('[data-gfr="clear"]').addEventListener("click",clearBatch);
   el.querySelector('[data-gfr="action"]').addEventListener("change",e => {e.stopPropagation();chooseAction(e.currentTarget.value);});
+  el.querySelector('[data-gfr="advantage"]').addEventListener("change",e => {e.stopPropagation();setAdvantage(e.currentTarget.value);});
+  el.querySelector('[data-gfr="miss"]').addEventListener("click",backToAttack);
   // Avoid interacting with Foundry's chat form when changing our settings.
   el.addEventListener("keydown",e => { if (e.key === "Enter") e.stopPropagation(); });
   return el;
@@ -274,12 +351,16 @@ function updatePanels() {
     const modeLabel = visibility().toUpperCase();
     const isDamage=selection?.choice?.method==="rollDamage";
     const damageElement=panel.querySelector('[data-gfr="damage"]');
-    damageElement.hidden=!isDamage;
-    const damageText=isDamage?(damage?.prompt||"Roll the selected damage dice"):"";
+    const isCheck=Boolean(selection?.choice)&&!isDamage;
+    damageElement.hidden=!isDamage&&!isCheck;
+    const checkPlan=isCheck&&check?.key===contextKey(context())?check.plan:null;
+    const damageText=isDamage?(damage?.prompt||"Roll the selected damage dice")
+      :isCheck?checkPrompt(checkPlan,linked?.pending?linked.count:0):"";
+    const advantageSelect=panel.querySelector('[data-gfr="advantage"]');
+    advantageSelect.hidden=!isCheck;advantageSelect.value=advantage;
+    panel.querySelector('[data-gfr="miss"]').hidden=!flow;
     if(damageElement.textContent!==damageText)damageElement.textContent=damageText;
-    const prompt = isDamage ? "" : linked?.pending ? " · Roll another d20 (" + linked.count + " received)" :
-      selection?.choice ? " · Roll a physical d20" : "";
-    const msg = label + (active ? " · " + modeLabel : "") + (count ? " · Queued " + count : "") + prompt + dsn;
+    const msg = label + (active ? " · " + modeLabel : "") + (count ? " · Queued " + count : "") + dsn;
     const statusElement = panel.querySelector('[data-gfr="status"]');
     if (statusElement.textContent !== msg) statusElement.textContent = msg;
   }
@@ -307,6 +388,8 @@ function register() {
     choices:{reset:"Reset to raw physical roll",remember:"Remember each token's last selection"},
     onChange:()=>{ syncSelection(true); preferencesChanged(); }});
   game.settings.register(ID,"tokenSelections",{scope:"client",config:false,type:Object,default:{}});
+  game.settings.register(ID,"attackFlow",{...common,type:Boolean,default:true,
+    name:"Attack leads to damage",hint:"After a linked attack posts, switch to that attack's damage (critical when the d20 is a critical hit), then return to the attack once damage is rolled."});
   game.settings.register(ID,"speaker",{...common,type:String,default:"selected",
     name:"Roll speaker",hint:"Use current token/character speaker, or your user name.",
     choices:{selected:"Current Foundry speaker",user:"My user name"}});
@@ -324,16 +407,23 @@ Hooks.once("ready",() => {
     evaluate:evaluatePhysical,
     publish:async(captured,roll,ctx,valid)=>{
       const posted=await publishLinked(captured,roll,ctx,valid,Chat());
+      if(posted)completed={roll,captured,last:null};
       if(posted&&captured.attack) {
-        lastAttacks.set(attackKey(ctx),{ability:roll.options?.ability??captured.template?.options?.ability,attackMode:roll.options?.attackMode??captured.template?.options?.attackMode,ammunition:roll.options?.ammunition??captured.template?.options?.ammunition??""});
+        const last={ability:roll.options?.ability??captured.template?.options?.ability,attackMode:roll.options?.attackMode??captured.template?.options?.attackMode,ammunition:roll.options?.ammunition??captured.template?.options?.ammunition??""};
+        completed.last=last;lastAttacks.set(attackKey(ctx),last);
         if(lastAttacks.size>200)lastAttacks.delete(lastAttacks.keys().next().value);
       }
       return posted;
     },
-    notify:notice,changed:updatePanels
+    notify:notice,changed:updatePanels,
+    waiting:(captured,count)=>notice(checkPrompt(d20Plan(captured),count))
   });
   damage=new DamageSession({capture:prepareLinked,
-    publish:(captured,rolls,ctx,valid)=>publishLinked(captured,rolls,ctx,valid,Chat()),
+    publish:async(captured,rolls,ctx,valid)=>{
+      const posted=await publishLinked(captured,rolls,ctx,valid,Chat());
+      if(posted)completed={captured};
+      return posted;
+    },
     notify:notice,changed:updatePanels});
   lease = new TabLease(navigator.locks,updatePanels);
   engine = new FreeRollEngine({eligible,nativePending,context,delay:()=>selection.choice?0:get("groupMs"),publish:post,notify:notice,changed:updatePanels});
@@ -352,7 +442,7 @@ Hooks.once("ready",() => {
   const actorChanged = doc => {
     const actor = doc?.documentName==="Actor" ? doc : doc?.actor ?? doc?.parent?.actor ?? doc?.parent;
     if (actor?.uuid && actor.uuid===selectedToken()?.actor?.uuid) {
-      lastAttacks.clear();
+      lastAttacks.clear();check=null;
       if (linked.count||damage.active) discard("Character changed; roll the check or damage again.");
     }
     syncSelection();updatePanels();primeDamage();
@@ -399,15 +489,17 @@ Hooks.once("ready",() => {
   primeDamage();
   // Expose minimal, read-only diagnostics and explicit controls for macro users.
   game.modules.get(ID).api = Object.freeze({
-    status:() => ({moduleVersion:game.modules.get(ID)?.version??"1.2.4",foundryVersion:game.version??null,systemVersion:game.system?.version??null,state:status()[0], label:status()[1], connected:connected(),
+    status:() => ({moduleVersion:game.modules.get(ID)?.version??"1.3.0",foundryVersion:game.version??null,systemVersion:game.system?.version??null,state:status()[0], label:status()[1], connected:connected(),
       enabled:requested(), dice:conn()?.connectedDice?.size ?? 0, queued:engine.count,
-      visibility:visibility(), visibilityPreference:visibilityPreference(), action:selection.selected, token:selection.key, physicalD20s:linked.count, damageDice:damage.count, damagePrompt:damage.prompt, lastError:engine.lastError??null, activeTab:Boolean(lease?.held), nativePending:nativePending()}),
+      visibility:visibility(), visibilityPreference:visibilityPreference(), action:selection.selected, token:selection.key, physicalD20s:linked.count, damageDice:damage.count, damagePrompt:damage.prompt, advantage, checkDice:check?.plan?.dice??null, awaitingDamage:Boolean(flow), lastError:engine.lastError??null, activeTab:Boolean(lease?.held), nativePending:nativePending()}),
     enable:()=>set("enabled",true),
     disable:()=>set("enabled",false),
     toggle,
     setVisibility:chooseVisibility,
     availableActions:()=>selection.options.map(({id,name,group})=>({id,name,group})),
     selectAction:chooseAction,
+    setAdvantage,
+    skipDamage:backToAttack,
     discard:clearBatch
   });
   console.info(PREFIX,"Ready; enable free rolling in Module Settings or the chat controls.");

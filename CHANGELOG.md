@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.0 — attack to damage, and clear advantage prompts
+- After a linked attack posts, switch to that attack's damage, matching its weapon mode, ability and ammunition, and prompt for the dice. Return to the attack when damage posts.
+- A critical hit (using the attack's own critical range) selects critical damage. A natural 1 stays on the attack. "Missed — back to attack" skips damage. Blind rolls by players do not reveal either outcome.
+- Show how many d20s a check needs before it is rolled, and say so when a first die is held for advantage or disadvantage. Previously the first die appeared to be stuck.
+- Add a d20 mode selector: from sheet, normal, advantage or disadvantage. It resets when the action or token changes.
+- Add the "Attack leads to damage" client setting, on by default.
+- 78 automated tests pass; live Foundry and connected hardware retesting is still required.
+
 ## 1.2.4 — linked rolls: measured die now joins its modifier
 - Fix "Isolated native die did not retain the measured results" on every linked check, save, attack and damage roll. The module labelled dice with a "digital" fulfillment method and required it to read back. Foundry only stores registered method names, so the label was dropped and every correct result was rejected.
 - Still refuse any changed value, die size, result count or total, and any die still awaiting manual or Bluetooth input.

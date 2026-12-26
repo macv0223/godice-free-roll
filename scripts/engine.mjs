@@ -41,7 +41,7 @@ export function contextKey(context) {
   return JSON.stringify([context.mode, context.speaker?.scene ?? null,
     context.speaker?.actor ?? null, context.speaker?.token ?? null,
     context.speaker?.alias ?? null, context.tokenKey ?? null,
-    context.choice?.id ?? null, context.choice?.ability ?? null]);
+    context.choice?.id ?? null, context.choice?.ability ?? null, context.advantage ?? null]);
 }
 
 /** Debounces finished rolls, suppresses repeated transmissions, and yields to requested rolls.

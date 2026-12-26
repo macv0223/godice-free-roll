@@ -89,11 +89,11 @@ export class TokenSelection {
     this.signature = JSON.stringify(options);
     return old !== JSON.stringify([this.key,this.selected,this.choice?.ability]);
   }
-  choose(id) {
+  choose(id, remember = true) {
     if (id !== RAW && !this.options.some(o=>o.id===id)) return false;
     if (this.selected === id) return false;
     this.selected = id;
-    if (this.key) {
+    if (this.key && remember) {
       delete this.memory[this.key];
       this.memory[this.key] = id;
       // Bound storage in long-running worlds.
