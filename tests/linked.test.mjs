@@ -132,3 +132,12 @@ test("roll started before selection switch cannot post to the new token",async()
   engine.start({die:{id:"1"}});active={...ctx,tokenKey:"B"};engine.end({die:{id:"1",shell:"D20",value:12}});
   await engine.chain;assert.equal(posts,0);
 });
+test("wrong dice message names the dice still needed",async()=>{
+  const {DamageSession}=await import("../scripts/damage-roll.mjs");
+  const said=[],linked=new LinkedSession({capture:async()=>assert.fail(),notify:m=>said.push(m)});
+  await linked.accept([{faces:6,value:2}],ctx,()=>true);
+  const damage=new DamageSession({capture:async()=>assert.fail(),notify:m=>said.push(m)});
+  damage.prime=async()=>damage.session={dice:[],at:Date.now(),plan:{total:2},needed:{8:2}};
+  await damage.accept([{faces:6,value:2}],ctx,()=>true);
+  assert.deepEqual(said,["d20","2d8"].map(d=>"You rolled the wrong dice, check and try again. Use "+d+"."));
+});

@@ -1,7 +1,7 @@
 import {PhysicalBinding,freshNative,atStage,NeedPhysicalDie,serializedAdditiveRoll} from "./physical-binding.mjs";
 import {resolveNativeTerms,isCompatibilityRoll} from "./resolved-roll.mjs";
 import {postVisible} from "./chat-visibility.mjs";
-import {contextKey} from "./engine.mjs";
+import {contextKey,wrongDice} from "./engine.mjs";
 const clone = value => JSON.parse(JSON.stringify(value));
 let sequence = 0;
 
@@ -191,11 +191,11 @@ export class LinkedSession {
     this.changed();
   }
   expire() {
-    if (this.session && this.now()-this.session.at>45000) this.cancel("Physical check expired; roll again.");
+    if (this.session && this.now()-this.session.at>45000) this.cancel("You took too long, try again.");
   }
   async accept(dice,ctx,valid) {
     if (dice.length !== 1 || dice[0].faces !== 20) {
-      this.notify("Linked checks and attacks require a d20. Select Raw physical roll for other dice.","warn");
+      this.notify(wrongDice("d20"),"warn");
       return;
     }
     this.expire();

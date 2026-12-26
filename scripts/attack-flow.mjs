@@ -20,7 +20,7 @@ export function checkPrompt(plan,received=0){
   if(total>1&&left>0){
     const name=plan.mode==="advantage"?"Advantage":plan.mode==="disadvantage"?"Disadvantage":"Multiple dice";
     const keeps=plan.mode==="advantage"?", highest counts":plan.mode==="disadvantage"?", lowest counts":"";
-    return received?name+" · "+received+" of "+total+" received — roll "+left+" more d20"+(left>1?"s":"")
+    return received?"You have thrown "+received+" dice of "+total
       :name+" · roll "+total+" d20s"+keeps;
   }
   return received?"Reroll · roll another d20":"Roll 1 d20";

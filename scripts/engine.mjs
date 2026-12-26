@@ -2,6 +2,8 @@
 export const SUPPORTED_FACES = Object.freeze([4, 6, 8, 10, 12, 20, 100]);
 export const VISIBILITIES = Object.freeze(["public", "gm", "blind", "self"]);
 
+export const wrongDice = dice => "You rolled the wrong dice, check and try again. Use "+dice+".";
+
 export function normalizeDie(event) {
   const die = event?.die;
   if (!die || die.shell == null || die.value == null) return null;
@@ -90,12 +92,12 @@ export class FreeRollEngine {
     // The official GoDice resolver receives the same event. Never make a bonus roll.
     if (this.nativePending()) {
       if (id !== null) this.rolling.delete(id);
-      this.cancel("Discarded queued free dice because Foundry is resolving a requested roll.");
+      this.cancel("Roll canceled due to something changing.");
       return false;
     }
     const die = normalizeDie(event);
     if (!die) {
-      this.notify("Unsupported or invalid GoDice result ignored. Check the shell in the mobile app.", "warn");
+      this.notify("Check the GoDice app as the die wasn't readable.", "warn");
       return false;
     }
 
@@ -113,12 +115,12 @@ export class FreeRollEngine {
 
     const ctx = this.context();
     if (beganContext && (beganContext.key!==contextKey(ctx) || beganContext.generation!==this.generation)) {
-      this.notify("Physical die ignored because the token, action, or roll state changed while it was rolling.","warn");
+      this.notify("Roll canceled due to something changing.","warn");
       return false;
     }
     if (this.batchContext && contextKey(ctx) !== contextKey(this.batchContext)) {
       // Do not publish an old public batch after a privacy/speaker change.
-      this.cancel("Discarded queued dice after the roll visibility or speaker changed.");
+      this.cancel("Roll canceled due to something changing.");
     }
     // Without a start event, a repeated physical die still must be a new throw.
     if (die.id !== null && this.pending.some(d => d.id === die.id)) this.flush();
@@ -162,7 +164,7 @@ export class FreeRollEngine {
       !this.nativePending() && contextKey(context) === contextKey(this.context());
     this.chain = this.chain.then(async () => {
       if (!valid()) {
-        this.notify("Free roll discarded because the connection, visibility, speaker, or roll state changed.", "warn");
+        this.notify("Roll canceled due to something changing.", "warn");
         return;
       }
       await this.publish(dice, context, valid);
@@ -172,7 +174,8 @@ export class FreeRollEngine {
       const stage=error?.stage??"Physical roll";
       const detail=String(error?.message??error).replace(/\s+/g," ").slice(0,160);
       this.lastError={stage,detail};
-      this.notify(stage+" failed: "+detail+". No replacement roll posted.", "error");
+      // The reason is in the console and api.status().lastError.
+      this.notify("Roll fail noted: nothing was posted. Reroll.", "error");
     });
     return this.chain;
   }

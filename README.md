@@ -2,25 +2,22 @@
 
 # GoDice Free Roll
 
-**An unofficial add-on for the official [GoDice Bluetooth Dice](https://foundryvtt.com/packages/godice) module for Foundry VTT.** Throw your physical GoDice whenever you like and the result goes straight to chat, with no roll request first.
+This Module was created as an unofficial extension for the [GoDice Bluetooth Dice](https://foundryvtt.com/packages/godice) module created by Particula.
+
+You can roll your physical dice without any prompts ensuring free rolls go straight to chat without a request.
 
 [![Website](https://img.shields.io/badge/Website-Pacts%20%26%20Polyhedrals-8f1026?style=for-the-badge)](https://pacts-and-polyhedrals.github.io/pacts/)
 [![Patreon](https://img.shields.io/badge/Patreon-Support%20Us-F96854?style=for-the-badge&logo=patreon)](https://www.patreon.com/cw/pactsandpolyhedrals)
 [![YouTube](https://img.shields.io/badge/YouTube-Watch-FF0000?style=for-the-badge&logo=youtube)](https://www.youtube.com/@pactsandpolyhedrals)
 [![Book a Game](https://img.shields.io/badge/StartPlaying-Book%20a%20Game-4ADE80?style=for-the-badge)](https://startplaying.games/gm/dmasmo)
 
-> Not made, endorsed or supported by Particula, the makers of GoDice. Please report problems with this add-on [here](https://github.com/macv0223/godice-free-roll/issues), not to them.
+> Not created, endorsed or supported by Particula, the makers of GoDice. Report problems [here](https://github.com/macv0223/godice-free-roll/issues).
 
 ## What it does
 
-- **Free rolls:** any connected d4 to d20, or a d100 value, posts to chat when it lands. This works in any game system.
-- **D&D 5e rolls:** select a token, pick a skill, ability check, save, attack or damage roll, then throw. The system adds the modifiers.
-- **Attack to damage:** after an attack posts, the panel moves to that attack's damage. A critical hit selects critical damage.
-- **Advantage and disadvantage:** the panel says how many d20s to throw. You can override the sheet.
-- **Privacy:** follow chat, public, GM only, blind GM or self only.
-- **Grouping:** optionally combine dice that land close together.
-
-Every number comes from your physical dice. If a roll cannot be built from them, nothing is posted.
+- Roll any die from a selected token and for its D&D 5e checks, saves, attacks and damage with the correct modifiers. Or roll any dice freely as a standalone roll.
+- Attacks prompt into their own damage roll, including critical hits with a return to attack roll for a miss.
+- Choose who can see each of the rolls as normal: public, GM only, blind or self.
 
 ## What it needs
 
@@ -55,7 +52,7 @@ For D&D 5e, select one token you own and choose an action from the dropdown befo
 
 - Checks with an extra bonus die, such as Bless or Guidance, are refused. Use the character sheet for those.
 - It only rolls. It does not spend ammunition or spell slots, or apply damage.
-- After an attack, wait for the panel to switch before throwing damage dice. Press **Missed — back to attack** to skip damage.
+- After an attack, wait for the panel to switch before throwing damage dice. Press **Miss: return to attack roll** to skip damage.
 - For upcast spells, choose the damage level yourself.
 - Percentile pairs (d10 plus d00) are not combined.
 - An unfinished roll expires after 45 seconds.
@@ -65,7 +62,7 @@ For D&D 5e, select one token you own and choose an action from the dropdown befo
 
 - **"Waiting for GoDice connection":** keep the phone app open and in front, then refresh Foundry.
 - **"Waiting for capture access":** close other Foundry tabs.
-- **A roll fails:** the notification names the reason. Include it in your [issue](https://github.com/macv0223/godice-free-roll/issues), along with the output of `game.modules.get("godice-free-roll").api.status()` from the browser console.
+- **A roll fails:** the reason is in the browser console (F12). Include it in your [issue](https://github.com/macv0223/godice-free-roll/issues), along with the output of `game.modules.get("godice-free-roll").api.status()`.
 
 ## Development
 

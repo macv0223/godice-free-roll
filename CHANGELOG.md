@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.3.3 — simpler messages
+- Replace the many pop-up messages with eight short ones in the author's wording.
+- Remove settings hints that repeated the setting names.
+- No change to how dice are rolled.
+
+## 1.3.2 — author wording
+- Use the author's own description, button text and messages.
+- Show a short message when a roll fails, and keep the technical reason in the browser console.
+- Remove two hover tips.
+- No change to how dice are rolled.
+
 ## 1.3.1 — first public release
 - Add module artwork, author links, issue tracker and requirements to the manifest.
 - Install and update from GitHub releases instead of the main branch.

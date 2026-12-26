@@ -1,4 +1,4 @@
-import {SUPPORTED_FACES, contextKey} from "./engine.mjs";
+import {SUPPORTED_FACES, contextKey, wrongDice} from "./engine.mjs";
 import {PhysicalBinding,freshNative,atStage,NeedPhysicalDie,serializedAdditiveRoll} from "./physical-binding.mjs";
 import {resolveNativeTerms} from "./resolved-roll.mjs";
 const MAX_DICE = 200;
@@ -134,7 +134,7 @@ export class DamageSession {
     if (!s) return "";
     if (s.error) return s.error;
     if (!s.plan) return "Preparing damage formula…";
-    if (!s.plan.total) return "Fixed damage — use the regular sheet roll";
+    if (!s.plan.total) return "This cannot be completed, use your character sheet.";
     const need=formatNeeds(s.needed??s.plan.required);
     return s.plan.formula+" · "+(need?"Roll "+need:"Resolving damage…")+(s.dice.length?" ("+s.dice.length+" received)":"");
   }
@@ -145,12 +145,12 @@ export class DamageSession {
     this.changed();
   }
   expire(){
-    if(this.session?.dice.length&&this.now()-this.session.at>45000)this.cancel("Physical damage expired; roll again.");
+    if(this.session?.dice.length&&this.now()-this.session.at>45000)this.cancel("You took too long, try again.");
   }
   prime(ctx,valid){
     const key=contextKey(ctx);
     if(this.session?.key===key)return this.session.promise;
-    if(this.session)this.cancel("Discarded unfinished damage because roll context changed.");
+    if(this.session)this.cancel("Roll canceled due to something changing.");
     if(!valid())return Promise.resolve(null);
     const s={key,dice:[],at:this.now(),needed:null,plan:null,error:null};
     this.session=s;
@@ -166,8 +166,8 @@ export class DamageSession {
       } catch (error) {
         if(this.session!==s||!valid()){if(this.session===s)this.cancel();return null;}
         console.error("[GoDice Free Roll] Unable to prepare damage",error);
-        s.error=(error.stage??"Prepare damage")+": "+String(error.message??error).slice(0,140);
-        this.notify(s.error+"; check the console.","warn");
+        s.error="This cannot be completed, use your character sheet.";
+        this.notify(s.error,"warn");
         this.changed();return s;
       }
     })();
@@ -177,15 +177,15 @@ export class DamageSession {
     this.expire();
     const s=await this.prime(ctx,valid);
     if(!s||this.session!==s||!valid()||s.error)return;
-    if(!s.plan.total){this.notify("This damage is fixed; use the regular sheet roll.","warn");return;}
+    if(!s.plan.total){this.notify("This cannot be completed, use your character sheet.","warn");return;}
     const active=()=>this.session===s&&valid();
     for (const die of dice) {
       if(!active())return;
       if(!(s.needed?.[die.faces]>0)){
-        this.notify("Unexpected d"+die.faces+" ignored. Still need "+formatNeeds(s.needed)+".","warn");continue;
+        this.notify(wrongDice(formatNeeds(s.needed)),"warn");continue;
       }
       s.dice.push(die);s.at=this.now();
-      if(s.dice.length>MAX_DICE){this.cancel("Too many physical damage dice; roll again.");return;}
+      if(s.dice.length>MAX_DICE){this.cancel("This cannot be completed, use your character sheet.");return;}
       // Avoid a replay until the initial required dice are present.
       s.needed={...s.needed,[die.faces]:s.needed[die.faces]-1};
       if(Object.values(s.needed).some(n=>n>0)){this.changed();continue;}

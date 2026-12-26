@@ -10,7 +10,7 @@ test("d20 plan reads dnd5e 6 and 5.x advantage syntax",()=>{
   assert.deepEqual(plan(1,["adv2"]),{dice:3,mode:"advantage"});
   assert.deepEqual(plan(2,["kl"]),{dice:2,mode:"disadvantage"});
   assert.match(checkPrompt({dice:2,mode:"disadvantage"}),/Disadvantage · roll 2 d20s, lowest/);
-  assert.match(checkPrompt({dice:2,mode:"disadvantage"},1),/1 of 2 received — roll 1 more d20$/);
+  assert.match(checkPrompt({dice:2,mode:"disadvantage"},1),/^You have thrown 1 dice of 2$/);
   assert.match(checkPrompt({dice:1,mode:"normal"},1),/Reroll/);
 });
 test("critical and fumble use the kept natural die and the attack's own threshold",()=>{
@@ -75,7 +75,7 @@ test("whole module: checks, attack to damage and back",async()=>{
   try{
     // Sheet disadvantage: announced up front, explained after the first die.
     api.selectAction("skill:ste");await settle();assert.equal(api.status().checkDice,2);
-    await throwDie(20,17);assert.equal(messages.length,0);assert.match(notes.at(-1),/Disadvantage · 1 of 2 received/);
+    await throwDie(20,17);assert.equal(messages.length,0);assert.match(notes.at(-1),/You have thrown 1 dice of 2/);
     await throwDie(20,6);assert.equal(messages.length,1);assert.equal(messages[0].rolls[0].total,11);
     // Normal override: one throw, one result, every time.
     assert.equal(api.setAdvantage("normal"),true);await settle();assert.equal(api.status().checkDice,1);
@@ -91,11 +91,11 @@ test("whole module: checks, attack to damage and back",async()=>{
     await throwDie(10,3);assert.equal(api.status().action,"damage:sword:hit:mode:twoHanded:crit");await throwDie(10,9);
     assert.equal(messages.at(-1).rolls[0].total,16);assert.equal(api.status().action,attack);
     // Natural 1 stays on the attack; a miss can be skipped.
-    await throwDie(20,1);assert.equal(api.status().action,attack);assert.match(notes.at(-1),/Natural 1/);
+    await throwDie(20,1);assert.equal(api.status().action,attack);assert.match(notes.at(-1),/Nat1/);
     await throwDie(20,4);assert.equal(api.status().awaitingDamage,true);api.skipDamage();assert.equal(api.status().action,attack);
     // Blind player rolls do not leak a critical.
     await api.setVisibility("blind");const before=notes.length;await throwDie(20,20);
-    assert.equal(api.status().action,"damage:sword:hit:mode:twoHanded");assert.equal(notes.slice(before).some(s=>/Critical|Natural/.test(s)),false);
+    assert.equal(api.status().action,"damage:sword:hit:mode:twoHanded");assert.equal(notes.slice(before).some(s=>/Critical|Nat1/.test(s)),false);
     api.skipDamage();await api.setVisibility("public");
     // Manually chosen damage is left alone, and the setting disables the flow.
     api.selectAction("damage:sword:hit");await settle();await throwDie(10,5);assert.equal(api.status().action,"damage:sword:hit");

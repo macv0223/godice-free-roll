@@ -1,8 +1,8 @@
 {
   "id": "godice-free-roll",
   "title": "GoDice Free Roll",
-  "description": "<p><strong>An unofficial add-on for the official <a href=\"https://foundryvtt.com/packages/godice\">GoDice Bluetooth Dice</a> module.</strong> Throw your physical GoDice whenever you like and the result goes straight to chat, with no roll request first.</p><ul><li>Roll any die freely, or select a token and roll its D&amp;D 5e checks, saves, attacks and damage with the right modifiers.</li><li>Attacks lead into their own damage roll, including critical hits.</li><li>Choose who sees each roll: public, GM only, blind or self.</li></ul><p><strong>Needs:</strong> Foundry VTT 14, GoDice Bluetooth Dice 2.4 or later, connected GoDice and the GoDice phone app. Checks, attacks and damage need the D&amp;D 5e system 5.3 or later. Dice So Nice! is optional, for 3D dice.</p><p>Free from Pacts &amp; Polyhedrals: <a href=\"https://pacts-and-polyhedrals.github.io/pacts/\">Website</a> | <a href=\"https://www.patreon.com/cw/pactsandpolyhedrals\">Patreon</a> | <a href=\"https://www.youtube.com/@pactsandpolyhedrals\">YouTube</a> | <a href=\"https://startplaying.games/gm/dmasmo\">Book a game</a></p><p><em>Not made, endorsed or supported by Particula, the makers of GoDice.</em></p>",
-  "version": "1.3.1",
+  "description": "<p>This Module was created as an unofficial extension for the <a href=\"https://foundryvtt.com/packages/godice\">GoDice Bluetooth Dice</a> module created by Particula.</p><p>You can roll your physical dice without any prompts ensuring free rolls go straight to chat without a request.</p><ul><li>Roll any die from a selected token and for its D&amp;D 5e checks, saves, attacks and damage with the correct modifiers. Or roll any dice freely as a standalone roll.</li><li>Attacks prompt into their own damage roll, including critical hits with a return to attack roll for a miss.</li><li>Choose who can see each of the rolls as normal: public, GM only, blind or self.</li></ul><p><strong>Requirements:</strong> Foundry VTT 14, GoDice Bluetooth Dice 2.4 or later, connected GoDice and the GoDice phone app. Checks, attacks and damage need the D&amp;D 5e system 5.3 or later. Dice So Nice! is optional, for 3D dice.</p><p><a href=\"https://pacts-and-polyhedrals.github.io/pacts/\">Website</a> | <a href=\"https://www.patreon.com/cw/pactsandpolyhedrals\">Patreon</a> | <a href=\"https://www.youtube.com/@pactsandpolyhedrals\">YouTube</a> | <a href=\"https://startplaying.games/gm/dmasmo\">StartPlaying</a></p><p>Not created, endorsed or supported by Particula, the makers of GoDice.</p>",
+  "version": "1.3.3",
   "authors": [
     {
       "name": "Asmo, Pacts & Polyhedrals (Ben Vale)",
@@ -56,7 +56,7 @@
   ],
   "url": "https://github.com/macv0223/godice-free-roll",
   "manifest": "https://github.com/macv0223/godice-free-roll/releases/latest/download/module.json",
-  "download": "https://github.com/macv0223/godice-free-roll/releases/download/v1.3.1/godice-free-roll.zip",
+  "download": "https://github.com/macv0223/godice-free-roll/releases/download/v1.3.3/godice-free-roll.zip",
   "license": "https://github.com/macv0223/godice-free-roll/blob/main/LICENSE",
   "readme": "https://github.com/macv0223/godice-free-roll/blob/main/README.md",
   "bugs": "https://github.com/macv0223/godice-free-roll/issues",
