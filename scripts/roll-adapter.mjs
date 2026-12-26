@@ -1,5 +1,16 @@
 import {groupDice} from "./engine.mjs";
 
+/** Is this fulfillment method safe to display as an ordinary digital die?
+ * Foundry's DiceTerm#method is an accessor that only stores keys registered in
+ * CONFIG.Dice.fulfillment.methods. "digital" is not one of them, so assigning
+ * it leaves the method undefined. Never require it to read back as "digital";
+ * only reject methods that would still wait for a person or physical device.
+ */
+export function isDisplayMethod(method){
+  if(method==null||method==="digital")return true;
+  return globalThis.CONFIG?.Dice?.fulfillment?.methods?.[method]?.interactive===false;
+}
+
 // The result was obtained from physical hardware. Represent it using a digital
 // display term so DSN animates it, and explicitly label its source in chat.
 // Never post if the reconstructed roll differs from the measured outcome.

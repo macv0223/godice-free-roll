@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.4 — linked rolls: measured die now joins its modifier
+- Fix "Isolated native die did not retain the measured results" on every linked check, save, attack and damage roll. The module labelled dice with a "digital" fulfillment method and required it to read back. Foundry only stores registered method names, so the label was dropped and every correct result was rejected.
+- Still refuse any changed value, die size, result count or total, and any die still awaiting manual or Bluetooth input.
+- Replace the single catch-all message with one naming the failed check.
+- Add regression tests using a die that drops unregistered methods, as live Foundry does.
+- 74 automated tests pass; live Foundry and connected hardware retesting is still required.
+
 ## 1.2.3 — detached native dice resolution
 - Address the live “Native roll did not use all physical results” failure by resolving captured dice terms before rebuilding the completed roll, without running the enclosing native evaluator.
 - Preserve native numeric modifiers, advantage, disadvantage, native rerolls, minimums, critical damage and typed damage components.

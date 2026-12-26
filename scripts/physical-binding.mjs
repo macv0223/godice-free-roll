@@ -2,6 +2,7 @@
 // evaluation only. Other actors' rolls, core settings and GoDice's provider
 // are never changed. Evaluated terms are restored to digital-display form
 // before the message is built so Dice So Nice can animate actual values.
+import {isDisplayMethod} from "./roll-adapter.mjs";
 const clone = value=>JSON.parse(JSON.stringify(value));
 let sequence=0;
 export class NeedPhysicalDie extends Error {
@@ -37,6 +38,9 @@ function exactResult(term,measured,actual){
   }
   return actual===clamped;
 }
+// Unregistered "digital" reads back as undefined from Foundry's accessor. The
+// temporary registered method must still match exactly.
+const methodKept=(actual,wanted)=>wanted==="digital"?isDisplayMethod(actual):actual===wanted;
 function snapshot(roll){return {total:roll.total,dice:(roll.dice??[]).map(d=>({
   faces:d.faces,results:(d.results??[]).map(r=>({result:r.result,active:r.active,discarded:r.discarded,
     rerolled:r.rerolled,exploded:r.exploded,count:r.count,success:r.success,failure:r.failure}))
@@ -78,7 +82,7 @@ export class PhysicalBinding {
     const data=clone(source.toJSON());
     const die=new source.constructor({...data,method:binding.method,results,
       options:{...(data.options??source.options??{}),gfrPhysicalBinding:id}});
-    if(die.faces!==source.faces||die.method!==binding.method)throw Error("Physical die method or denomination was changed");
+    if(die.faces!==source.faces||!methodKept(die.method,binding.method))throw Error("Physical die method or denomination was changed");
     // Old runtimes and tests can use a per-instance provider. Pre-cast
     // terms must never request random values; retry with live fulfillment.
     if(binding.method==="digital"){
@@ -92,7 +96,7 @@ export class PhysicalBinding {
     return {die,binding};
   }
   verify(actual,binding){
-    if(!actual||actual.faces!==binding.faces||actual.method!==binding.method||
+    if(!actual||actual.faces!==binding.faces||!methodKept(actual.method,binding.method)||
       actual.results?.length!==binding.used.length||!actual.results.every((r,i)=>exactResult(binding.source,binding.used[i],r.result)))
       throw Error("Foundry did not retain the measured physical dice");
   }
@@ -181,7 +185,7 @@ export async function serializedAdditiveRoll(captured,index,next){
     throw Error("Rebuilt native roll changed the total");
   for(let i=0;i<expected.length;i++){
     const e=expected[i],d=fixed.dice[i];
-    if(d.method!=="digital"||d.faces!==e.faces||d.results.length!==e.results.length||
+    if(!isDisplayMethod(d.method)||d.faces!==e.faces||d.results.length!==e.results.length||
       !d.results.every((r,j)=>r.active!==false&&!r.discarded&&r.result===e.results[j]))
       throw Error("Rebuilt native roll changed the physical results");
   }

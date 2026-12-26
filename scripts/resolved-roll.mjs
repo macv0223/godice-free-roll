@@ -2,7 +2,7 @@
 // In Foundry 14 the enclosing Roll evaluator can rebuild its AST (including
 // the D20Die), losing a replacement instance and its fulfillment method.
 import {freshNative,NeedPhysicalDie} from "./physical-binding.mjs";
-import {buildPhysicalRoll} from "./roll-adapter.mjs";
+import {buildPhysicalRoll,isDisplayMethod} from "./roll-adapter.mjs";
 
 const clone=value=>JSON.parse(JSON.stringify(value));
 const generic=new WeakSet();
@@ -50,9 +50,14 @@ async function resolveDie(source,next){
     else throw Error("Native modified die has no isolated evaluator");
   }
   die._evaluated=true;
-  if(die.faces!==source.faces||die.method!=="digital"||die.results.length!==used.length||
-      !die.results.every((r,i)=>allowedValue(source,used[i],r.result))||!Number.isFinite(die.total))
-    throw Error("Isolated native die did not retain the measured results");
+  // Name the failed check. One shared message here previously hid that a
+  // harmless method label, not the measured value, was being rejected.
+  const got=die.results.map(r=>r.result);
+  if(die.faces!==source.faces)throw Error("Native die changed from d"+source.faces+" to d"+die.faces);
+  if(!isDisplayMethod(die.method))throw Error("Native die still awaits "+die.method+" fulfillment");
+  if(got.length!==used.length)throw Error("Native die has "+got.length+" results for "+used.length+" measured dice");
+  if(!got.every((v,i)=>allowedValue(source,used[i],v)))throw Error("Native die changed measured "+used.join(",")+" to "+got.join(","));
+  if(!Number.isFinite(die.total))throw Error("Native die has no numeric total");
   return {die,used};
 }
 
@@ -61,7 +66,7 @@ function checkRestored(roll,expected,total,primary){
   // The native d20 getter may specialize the underlying BasicDie.
   if(primary&&roll.d20?.faces!==20)throw Error("Restored native d20 is missing");
   const dice=roll.dice??[];
-  if(dice.length!==expected.length||dice.some((d,i)=>d.method!=="digital"||!equivalent(record(d),expected[i])))
+  if(dice.length!==expected.length||dice.some((d,i)=>!isDisplayMethod(d.method)||!equivalent(record(d),expected[i])))
     throw Error("Restored physical dice or native modifiers differ");
   return roll;
 }
