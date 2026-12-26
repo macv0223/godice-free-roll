@@ -143,7 +143,7 @@ test("one typed native damage chat message, DSN and blind privacy maintained",as
   const c=cast(part([d(8)],4,"slashing"),part([d(6)],0,"fire"));
   const {rolls}=await evaluateDamagePhysical(c,[tokenDie(8,6),tokenDie(6,5)]);
   const messages=[];
-  await publishLinked(c,rolls,{...ctx,mode:"blind"},()=>true,{create:async(data,opts)=>messages.push({data,opts})});
+  await publishLinked(c,rolls,{...ctx,mode:"blind"},()=>true,{create:async(data,opts)=>messages.push({data,opts})},{user:{id:"player"},users:[{id:"GM",isGM:true},{id:"player",isGM:false}]});
   assert.equal(messages.length,1);assert.equal(messages[0].data.type,"damage");
   assert.equal(messages[0].data.rolls.length,2);assert.equal(messages[0].data.blind,true);
   assert.equal(messages[0].data.flags["dice-so-nice"].interactive,false);
@@ -167,4 +167,11 @@ test("token switching, expiration, and stale async capture cannot publish old da
   let resolve;const delayed=new DamageSession({capture:()=>new Promise(r=>resolve=r),publish:async()=>assert.fail("stale roll")});
   const promise=delayed.accept([tokenDie(6,5)],ctx,()=>true);delayed.cancel();resolve(cast(part([d(6)],0)));
   await promise;assert.equal(delayed.count,0);
+});
+
+test("a rerolled first damage type does not steal or reorder same-faced later damage",async()=>{
+  const c=cast(part([d(6,1,"r1")],0,"slashing"),part([d(6)],0,"fire"));
+  assert.deepEqual(await evaluateDamagePhysical(c,[tokenDie(6,1),tokenDie(6,5)]),{pending:true,needed:{6:1}});
+  const {rolls}=await evaluateDamagePhysical(c,[tokenDie(6,1),tokenDie(6,5),tokenDie(6,4)]);
+  assert.deepEqual(rolls.map(r=>[r.options.type,r.total]),[["slashing",5],["fire",4]]);
 });

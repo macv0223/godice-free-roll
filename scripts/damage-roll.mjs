@@ -1,12 +1,12 @@
 import {SUPPORTED_FACES, contextKey} from "./engine.mjs";
-const clone = value => JSON.parse(JSON.stringify(value));
+import {PhysicalBinding,freshNative,atStage,NeedPhysicalDie,serializedAdditiveRoll} from "./physical-binding.mjs";
 const MAX_DICE = 200;
 const allowedFace = n => SUPPORTED_FACES.includes(n);
 const dieTerm = term => Array.isArray(term?.results) && typeof term.roll === "function";
 const formatNeeds = counts => Object.entries(counts).filter(([,n])=>n>0).map(([faces,n])=>n+"d"+faces).join(" + ");
 function materialize(captured) {
   if (!captured.damage || !captured.templates?.length) throw new Error("No native damage formula");
-  return captured.templates.map(data=>captured.RollClass.fromData(clone(data)));
+  return captured.templates.map((_,index)=>freshNative(captured,index));
 }
 
 /** Inspect the native formulas, including their critical scaling and damage types.
@@ -41,63 +41,68 @@ function remaining(required,dice) {
   for (const die of dice) counts[die.faces]=(counts[die.faces]??0)-1;
   return Object.fromEntries(Object.entries(counts).filter(([,n])=>n>0));
 }
-class NeedDamageDie extends Error {}
-
-/** Attempt evaluation of all native, independently typed DamageRolls.
- * Physical dice may arrive in any denomination order. Same-denomination
- * results are consumed in native part/term order, then reroll order.
- * No random fallback is permitted for any damage die, including bonus dice.
+/** Collect physical dice across denominations, retain native damage types
+ * and validate outcomes even when Foundry rebuilds its AST terms.
  */
-export async function evaluateDamagePhysical(captured, dice, plan=damagePlan(captured)) {
-  if (!dice.length||dice.length>MAX_DICE||dice.some(d=>!allowedFace(d.faces)||!Number.isSafeInteger(d.value)||d.value<1||d.value>d.faces))
-    throw new Error("Invalid physical damage dice");
-  const needed=remaining(plan.required,dice);
-  if (Object.keys(needed).length) return {pending:true,needed};
+function makeQueues(dice,plan){
   const queues=new Map();
-  for (const die of dice) {
-    if (!plan.required[die.faces]) throw new Error("Wrong denomination in damage formula");
-    const queue=queues.get(die.faces)??[];
-    queue.push(die.value);queues.set(die.faces,queue);
+  for(const die of dice){
+    if(!plan.required[die.faces])throw Error("Wrong denomination in damage formula");
+    const queue=queues.get(die.faces)??[];queue.push(die.value);queues.set(die.faces,queue);
   }
-  const rolls=materialize(captured);
-  const injected=new Map();
-  let missing=null,consumed=0;
-  // Install per-instance providers only. No global monkey patch.
-  for (const roll of rolls) {
-    const tracked=[];
-    for (let i=0;i<roll.terms.length;i++) {
-      const source=roll.terms[i];
-      if (!dieTerm(source)) continue;
-      const die=new source.constructor({...clone(source.toJSON()),method:"digital",results:[]});
-      if (die.faces!==source.faces||die.number!==source.number||die.method!=="digital") throw new Error("Damage die construction changed formula");
-      roll.terms[i]=die;
-      const used=[];
-      tracked.push({die,used});
-      die.roll=async function() {
-        const queue=queues.get(this.faces);
-        if (!queue?.length) { missing=this.faces; throw new NeedDamageDie(); }
-        const measured=queue.shift();used.push(measured);consumed++;
-        const result={result:measured,active:true};this.results.push(result);return result;
-      };
+  return queues;
+}
+async function evaluateDamageAttempt(captured,dice,plan,options){
+  const queues=makeQueues(dice,plan),rolls=materialize(captured);
+  // If any component can reroll, pre-casting a later same-faced term
+  // would steal earlier physical outcomes. Bind all dice in evaluation order.
+  const dynamic=rolls.some(r=>r.terms.some(t=>dieTerm(t)&&(t.modifiers?.length||t.modifier)));
+  const provider=new PhysicalBinding({...options,precast:options.precast&&!dynamic});
+  try{
+    const tracked=new Map();
+    for(const roll of rolls){
+      const bindings=[];
+      for(let i=0;i<roll.terms.length;i++){
+        const source=roll.terms[i];
+        if(!dieTerm(source))continue;
+        const {die,binding}=provider.bind(source,faces=>queues.get(faces)?.shift());
+        if(die.number!==source.number)throw Error("Damage dice count changed");
+        roll.terms[i]=die;bindings.push(binding);
+      }
+      tracked.set(roll,bindings);
     }
-    injected.set(roll,tracked);
+    for(const roll of rolls)await roll.evaluate({allowInteractive:false});
+    if(provider.missing!==null)throw Error("Damage evaluator swallowed missing physical die");
+    if([...queues.values()].some(q=>q.length))throw Error("Unused physical damage result");
+    for(const roll of rolls){
+      const actual=roll.dice??[],bindings=tracked.get(roll);
+      if(actual.length!==bindings.length)throw Error("Native damage dice layout changed");
+      bindings.forEach((binding,i)=>provider.verify(actual[i],binding));
+    }
+    return {rolls:rolls.map(r=>provider.display(r,captured))};
+  }catch(error){
+    if(provider.missing!==null&&error instanceof NeedPhysicalDie)return {pending:true,needed:{[provider.missing]:1}};
+    throw error;
+  }finally{provider.close();}
+}
+export async function evaluateDamagePhysical(captured,dice,plan=damagePlan(captured)){
+  if(!dice.length||dice.length>MAX_DICE||dice.some(d=>!allowedFace(d.faces)||!Number.isSafeInteger(d.value)||d.value<1||d.value>d.faces))
+    throw atStage("Bind physical damage",Error("Invalid physical damage dice"));
+  const needed=remaining(plan.required,dice);
+  if(Object.keys(needed).length)return {pending:true,needed};
+  const errors=[];
+  for(const attempt of [{precast:true},{precast:false},{precast:false,forceInstance:true}]){
+    try{return await evaluateDamageAttempt(captured,dice,plan,attempt);}
+    catch(error){errors.push(error);}
   }
-  try {
-    for (const roll of rolls) await roll.evaluate({allowInteractive:false});
-  } catch (err) {
-    if (missing!==null&&err instanceof NeedDamageDie) return {pending:true,needed:{[missing]:1}};
-    // Do not interpret unrelated evaluation failure as a request for another die.
-    throw err;
-  }
-  if (missing!==null) throw new Error("Damage evaluator swallowed missing physical die");
-  if (consumed!==dice.length || [...queues.values()].some(q=>q.length)) throw new Error("Unused physical damage result");
-  for (const roll of rolls) {
-    const tracked=injected.get(roll), actual=roll.dice??[];
-    if (!Number.isFinite(roll.total) || actual.length!==tracked.length || tracked.some(({die,used})=>
-      !actual.includes(die)||die.method!=="digital"||die.results.length!==used.length))
-      throw new Error("Native damage calculation did not preserve physical dice");
-  }
-  return {rolls};
+  try{
+    const queues=makeQueues(dice,plan),rolls=[];
+    for(let i=0;i<captured.templates.length;i++)
+      rolls.push(await serializedAdditiveRoll(captured,i,faces=>queues.get(faces)?.shift()));
+    if([...queues.values()].some(q=>q.length))throw Error("Unused physical damage result");
+    return {rolls};
+  }catch(error){errors.push(error);}
+  throw atStage("Bind physical damage",new AggregateError(errors,errors[0]?.message??"Physical damage conversion failed"));
 }
 
 /** An independent, per-client damage queue. Prime the exact native formulas as
@@ -148,8 +153,8 @@ export class DamageSession {
       } catch (error) {
         if(this.session!==s||!valid()){if(this.session===s)this.cancel();return null;}
         console.error("[GoDice Free Roll] Unable to prepare damage",error);
-        s.error="Damage unavailable — use the regular sheet roll";
-        this.notify("Could not prepare supported physical damage dice. Check the console or use the regular damage roll.","warn");
+        s.error=(error.stage??"Prepare damage")+": "+String(error.message??error).slice(0,140);
+        this.notify(s.error+"; check the console.","warn");
         this.changed();return s;
       }
     })();

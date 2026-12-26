@@ -1,15 +1,19 @@
-import {FreeRollEngine, normalizeVisibility, contextKey} from "./engine.mjs";
+import {FreeRollEngine, contextKey} from "./engine.mjs";
+import {PREFERENCES,resolveVisibility,publishRaw} from "./chat-visibility.mjs";
 import {buildPhysicalRoll} from "./roll-adapter.mjs";
 import {TokenSelection, eligibleToken, buildOptions, RAW} from "./linked-selection.mjs";
 import {LinkedSession, captureNative, evaluatePhysical, publishLinked} from "./linked-roll.mjs";
+import {reconcilePanel} from "./panel-placement.mjs";
 import {DamageSession} from "./damage-roll.mjs";
 import {TabLease} from "./lease.mjs";
 
 const ID = "godice-free-roll";
 const PREFIX = "[GoDice Free Roll]";
 let engine, lease, interval, selection, linked, damage;
+let pendingVisibility=null, visibilityWrites=Promise.resolve();
 const lastAttacks = new Map();
 let lastNotice = new Map();
+let chatPanel=null, panelObserver=null, panelFrame=null;
 const panels = new Set();
 
 const get = key => game.settings.get(ID,key);
@@ -36,11 +40,28 @@ function nativePending() {
   const base = BaseRoll();
   return Boolean(base.RESOLVERS?.size || base.defaultImplementation?.RESOLVERS?.size);
 }
-function visibility() {
-  const preference = get("visibility");
-  if (preference !== "follow") return normalizeVisibility(preference);
-  try { return normalizeVisibility(game.settings.get("core","messageMode")); }
-  catch { return "self"; } // Never guess public visibility.
+function visibilityPreference(){return pendingVisibility?.value??get("visibility");}
+function visibility(){return resolveVisibility(visibilityPreference(),()=>game.settings.get("core","messageMode"));}
+function chooseVisibility(value) {
+  if(!PREFERENCES.includes(value))return Promise.resolve(false);
+  if(value===visibilityPreference())return Promise.resolve(true);
+  const previous=visibility();
+  const write={value};pendingVisibility=write;
+  // Switch immediately and cancel buffered results from the previous privacy
+  // context. Persist changes in order so rapid dropdown selections are safe.
+  if(previous!==visibility())discard("Discarded queued dice after roll visibility changed.");
+  updatePanels();primeDamage();
+  const commit=visibilityWrites.catch(()=>{}).then(()=>set("visibility",value));
+  visibilityWrites=commit;
+  return commit.then(()=>true,error=>{
+    console.error(PREFIX,"Could not save visibility preference",error);
+    notice("Could not save physical roll visibility.","error");return false;
+  }).finally(()=>{
+    if(pendingVisibility!==write)return;
+    const before=visibility();pendingVisibility=null;
+    if(before!==visibility())discard("Discarded queued dice after visibility preference changed.");
+    updatePanels();primeDamage();
+  });
 }
 function speaker() {
   return get("speaker") === "user"
@@ -137,14 +158,14 @@ async function post(dice, ctx, valid) {
     notice("Physical roll discarded after roll state changed.", "warn");
     return;
   }
-  await roll.toMessage({
+  await publishRaw(roll,{
     speaker:ctx.speaker,
     flavor:"GoDice — Physical Roll",
     flags:{
       [ID]:{physical:true, source:"godice"},
       "dice-so-nice":{interactive:false}
     }
-  }, {messageMode:ctx.mode});
+  },ctx,valid,Chat());
 }
 
 function createPanel(doc) {
@@ -178,32 +199,28 @@ function createPanel(doc) {
     <div data-gfr="damage" class="gfr-damage" role="status" aria-live="polite" hidden></div>
     <div data-gfr="status" class="gfr-status" role="status" aria-live="polite"></div>`;
   el.querySelector('[data-gfr="toggle"]').addEventListener("click",toggle);
-  el.querySelector('[data-gfr="visibility"]').addEventListener("change",e => {void set("visibility",e.currentTarget.value).catch(console.error);});
-  el.querySelector('[data-gfr="grouping"]').addEventListener("change",e => {void set("groupMs",Number(e.currentTarget.value)).catch(console.error);});
+  el.querySelector('[data-gfr="visibility"]').addEventListener("change",e => {e.stopPropagation();void chooseVisibility(e.currentTarget.value);});
+  el.querySelector('[data-gfr="grouping"]').addEventListener("change",e => {e.stopPropagation();void set("groupMs",Number(e.currentTarget.value)).catch(console.error);});
   el.querySelector('[data-gfr="clear"]').addEventListener("click",clearBatch);
-  el.querySelector('[data-gfr="action"]').addEventListener("change",e => chooseAction(e.currentTarget.value));
+  el.querySelector('[data-gfr="action"]').addEventListener("change",e => {e.stopPropagation();chooseAction(e.currentTarget.value);});
   // Avoid interacting with Foundry's chat form when changing our settings.
   el.addEventListener("keydown",e => { if (e.key === "Enter") e.stopPropagation(); });
   return el;
 }
 
-function mount(root = document) {
-  if (!root?.querySelectorAll || !game.ready) return;
-  for (const input of root.querySelectorAll("#chat-message, #chat-form textarea")) {
-    const parent = input.parentElement;
-    if (!parent) continue;
-    let panel = [...parent.children].find(el => el.classList.contains("gfr-panel"));
-    if (!get("showPanel")) {
-      panel?.remove();
-      continue;
-    }
-    if (!panel) {
-      panel = createPanel(input.ownerDocument);
-      parent.insertBefore(panel,input);
-    }
-    panels.add(panel);
-  }
+function mount() {
+  if (!globalThis.document?.querySelectorAll || !game.ready) return;
+  const chat=ui.chat?.element;
+  // Mount into the single live input, not every matching element.
+  chatPanel=reconcilePanel(document,chatPanel,createPanel,get("showPanel"),chat?.[0]??chat);
+  panels.clear();
+  if(chatPanel?.isConnected)panels.add(chatPanel);
   updatePanels();
+}
+function scheduleMount() {
+  if(panelFrame!==null)return;
+  if(typeof globalThis.requestAnimationFrame!=="function"){mount();return;}
+  panelFrame=requestAnimationFrame(()=>{panelFrame=null;mount();});
 }
 function updatePanels() {
   if (!game.ready) return;
@@ -217,15 +234,17 @@ function updatePanels() {
     const active = requested();
     button.setAttribute("aria-pressed",String(active));
     button.disabled = !allowed();
-    button.querySelector("span").textContent = active ? "Free roll ON" : "Free roll OFF";
+    const toggleText=active?"Free roll ON":"Free roll OFF";
+    if(button.querySelector("span").textContent!==toggleText)button.querySelector("span").textContent=toggleText;
     const modeSelect = panel.querySelector('[data-gfr="visibility"]');
     const groupSelect = panel.querySelector('[data-gfr="grouping"]');
-    modeSelect.value = get("visibility");
+    modeSelect.value = visibilityPreference();
     groupSelect.value = String(get("groupMs"));
     const action = panel.querySelector('[data-gfr="action"]');
     const token = selectedToken();
     const tokenLabel = panel.querySelector('[data-gfr="actor"]');
-    tokenLabel.textContent = token ? token.name : game.system?.id !== "dnd5e" ? "Linked checks require D&D5e" : "Select one owned PC or NPC token";
+    const actorText=token ? token.name : game.system?.id !== "dnd5e" ? "Linked checks require D&D5e" : "Select one owned PC or NPC token";
+    if(tokenLabel.textContent!==actorText)tokenLabel.textContent=actorText;
     const signature = selection?.signature ?? "";
     if (action.dataset.signature !== signature || !action.options.length) {
       const doc = action.ownerDocument;
@@ -278,7 +297,8 @@ function register() {
     name:"Free rolling",hint:"Automatically post finished physical GoDice rolls. Remembers this browser preference."});
   game.settings.register(ID,"visibility",{...common,type:String,default:"follow",
     name:"Physical roll visibility",hint:"Follow the chat visibility mode, or explicitly choose a mode for physical free rolls.",
-    choices:{follow:"Follow Foundry chat",public:"Public",gm:"GM only",blind:"Blind GM",self:"Self only"}});
+    choices:{follow:"Follow Foundry chat",public:"Public",gm:"GM only",blind:"Blind GM",self:"Self only"},
+    onChange:()=>{if(!pendingVisibility)preferencesChanged();}});
   game.settings.register(ID,"groupMs",{...common,type:Number,default:0,
     name:"Group physical dice",hint:"Combine different dice that finish within the selected quiet interval. Each die is independent by default.",
     choices:{0:"Off — immediate",500:"0.5 seconds",1000:"1 second",1500:"1.5 seconds",2500:"2.5 seconds"}});
@@ -346,11 +366,16 @@ Hooks.once("ready",() => {
     updatePanels();
   });
   Hooks.on("clientSettingChanged",() => {updatePanels();});
-  Hooks.on("renderChatLog",() => mount());
-  Hooks.on("renderChatInput",(_app,elements) => {
-    for (const el of Object.values(elements ?? {})) mount(el?.ownerDocument ?? document);
-  });
-  Hooks.on("changeSidebarTab",() => mount());
+  for(const hook of ["renderChatLog","renderChatInput","changeSidebarTab","collapseSidebar","expandSidebar","renderSidebar","closeChatLog"])
+    Hooks.on(hook,scheduleMount);
+  // The v14 chat input may be reparented without rendering. Reconcile promptly,
+  // not only on the periodic status update. Ignore our own DOM updates.
+  if(typeof globalThis.MutationObserver==="function"&&document.body) {
+    panelObserver=new MutationObserver(records=>{
+      if(records.some(r=>!chatPanel?.contains?.(r.target)))scheduleMount();
+    });
+    panelObserver.observe(document.body,{childList:true,subtree:true});
+  }
   interval = setInterval(() => {
     if (!eligible() && (engine.count || linked.count || damage.active)) discard();
     if (nativePending() && (engine.count || linked.count || damage.active)) discard("Discarded queued free dice because a requested roll started.");
@@ -365,6 +390,9 @@ Hooks.once("ready",() => {
     discard();
     lease.stop();
     clearInterval(interval);
+    panelObserver?.disconnect();
+    if(panelFrame!==null&&typeof globalThis.cancelAnimationFrame==="function")cancelAnimationFrame(panelFrame);
+    chatPanel?.remove();
   },{once:true});
   syncLease();
   mount();
@@ -373,10 +401,11 @@ Hooks.once("ready",() => {
   game.modules.get(ID).api = Object.freeze({
     status:() => ({state:status()[0], label:status()[1], connected:connected(),
       enabled:requested(), dice:conn()?.connectedDice?.size ?? 0, queued:engine.count,
-      visibility:visibility(), action:selection.selected, token:selection.key, physicalD20s:linked.count, damageDice:damage.count, damagePrompt:damage.prompt, activeTab:Boolean(lease?.held), nativePending:nativePending()}),
+      visibility:visibility(), visibilityPreference:visibilityPreference(), action:selection.selected, token:selection.key, physicalD20s:linked.count, damageDice:damage.count, damagePrompt:damage.prompt, lastError:engine.lastError??null, activeTab:Boolean(lease?.held), nativePending:nativePending()}),
     enable:()=>set("enabled",true),
     disable:()=>set("enabled",false),
     toggle,
+    setVisibility:chooseVisibility,
     availableActions:()=>selection.options.map(({id,name,group})=>({id,name,group})),
     selectAction:chooseAction,
     discard:clearBatch

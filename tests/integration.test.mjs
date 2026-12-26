@@ -30,12 +30,12 @@ test("Foundry/GoDice/DSN integration with mocked v14 runtime", async () => {
       this.total=this.dice.flatMap(d=>d.results).reduce((n,r)=>n+r.result,0);
       return this;
     }
-    async toMessage(data,options){messages.push({roll:this,data,options});}
+    async toMessage(data,options){if(options.create===false)return {...data,rolls:[this]};messages.push({roll:this,data,options});}
   }
   const connection={isConnected:true,connectedDice:new Map([["die",{shell:"D20"}]])};
   globalThis.Hooks={once:(h,fn)=>on(h,fn,true),on:(h,fn)=>on(h,fn),off:(h,id)=>listeners.set(h,listeners.get(h).filter((_,i)=>i!==id-1))};
   globalThis.game={
-    ready:true, user:{id:"user",isGM:true,name:"GM"}, world:{id:"test"},
+    ready:true, user:{id:"user",isGM:true,name:"GM"}, world:{id:"test"}, users:[{id:"user",isGM:true},{id:"player",isGM:false}],
     settings:{
       register:(n,k,d)=>{defs.set(n+"."+k,d);settings.set(n+"."+k,d.default);},
       get:(n,k)=>settings.get(n+"."+k),
@@ -45,7 +45,7 @@ test("Foundry/GoDice/DSN integration with mocked v14 runtime", async () => {
   };
   settings.set("godice.websocketurl","ws://192.168.1.5:8596");
   settings.set("core.messageMode","public");
-  globalThis.foundry={dice:{Roll,terms:{Die,OperatorTerm}},documents:{ChatMessage:{getSpeaker:()=>({alias:"GM",actor:"A"}),create:async (data,options)=>messages.push({data,options})}}};
+  globalThis.foundry={dice:{Roll,terms:{Die,OperatorTerm}},documents:{ChatMessage:{getSpeaker:()=>({alias:"GM",actor:"A"}),create:async (data,options)=>messages.push({data,options,roll:data.rolls?.[0]})}}};
   globalThis.ui={notifications:{info(){},warn(){},error(){}}};
   globalThis.document={querySelectorAll:()=>[]};
   globalThis.window={addEventListener:(name,fn)=>windowEvents.set(name,fn)};
@@ -128,5 +128,29 @@ test("Foundry/GoDice/DSN integration with mocked v14 runtime", async () => {
     assert.equal(messages[3].data.rolls[0].total,12);assert.equal(messages[3].data.rolls[0].dice[0].method,"digital");
     assert.equal(messages[3].data.flags["dice-so-nice"].interactive,false);
     assert.equal(messages[3].options.messageMode,"gm");
+    assert.deepEqual(messages[3].data.whisper,["user"]);
+    assert.equal(api.selectAction("raw"),true);
+    settings.set("core.messageMode","blind");
+    for (const [pref,mode,whisper,blind] of [
+      ["public","public",[],false],["gm","gm",["user"],false],
+      ["blind","blind",["user"],true],["self","self",["user"],false],
+      ["follow","blind",["user"],true]
+    ]) {
+      assert.equal(await api.setVisibility(pref),true);
+      assert.equal(api.status().visibilityPreference,pref);
+      assert.equal(api.status().visibility,mode);
+      const before=messages.length;
+      call("godice-roll-ended",{die:{id:"visibility-"+pref,shell:"D20",value:13}});
+      await flush();
+      assert.equal(messages.length,before+1);
+      const message=messages.at(-1);
+      assert.equal(message.options.messageMode,mode);
+      assert.deepEqual(message.data.whisper,whisper);
+      assert.equal(message.data.blind,blind);
+      assert.equal(message.roll.total,13);
+    }
+    await Promise.all([api.setVisibility("gm"),api.setVisibility("self"),api.setVisibility("public")]);
+    assert.equal(api.status().visibility,"public");
+    assert.equal(game.settings.get("godice-free-roll","visibility"),"public");
   } finally {windowEvents.get("pagehide")();}
 });

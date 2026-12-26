@@ -166,9 +166,13 @@ export class FreeRollEngine {
         return;
       }
       await this.publish(dice, context, valid);
+      this.lastError=null;
     }).catch(error => {
       console.error("[GoDice Free Roll] Unable to publish physical roll", error);
-      this.notify("Physical roll could not be posted. No replacement roll was generated; check the console.", "error");
+      const stage=error?.stage??"Physical roll";
+      const detail=String(error?.message??error).replace(/\s+/g," ").slice(0,160);
+      this.lastError={stage,detail};
+      this.notify(stage+" failed: "+detail+". No replacement roll posted.", "error");
     });
     return this.chain;
   }

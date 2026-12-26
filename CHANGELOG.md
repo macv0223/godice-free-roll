@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.2.2 — all visibility modes hotfix
+- Include the 1.2.1 linked dice and single-panel fixes.
+- Explicitly apply a common visibility policy to raw, linked and damage messages; preserve exact physical rolls and native message metadata.
+- Make visibility selection immediate, persist rapid changes in order, and isolate dropdown events from Foundry chat forms.
+- Fail closed if a restricted user or GM recipient list cannot be resolved.
+- 62 automated tests pass, including all five visibility choices; live Foundry and hardware retesting remains required.
+
+## 1.2.1 — linked roll and chat layout hotfix
+- Address the reported native physical-dice verification error: tolerate Foundry rebuilding roll terms by validating exact measured values, using pre-cast dice or a temporary native fulfillment method.
+- Add a verified serialization fallback for unmodified additive native damage/check/attack formulas.
+- Retain native metadata and privacy through chat preparation, with no duplicate create attempt.
+- Move one persistent panel to the live chat input and remove orphan panels during sidebar transitions.
+- Include specific error stages and details rather than a generic failure notification.
+- 56 automated tests pass, including simulated term replacement and floating/sidebar chat transitions. Live retest remains required.
+
 ## 1.2.0 — token-linked physical damage candidate
 - Damage selector for weapons, spells, save activities and NPC damage actions.
 - Native D&D5e damage formulas and typed damage cards; configured ability, magical and other applicable bonuses.

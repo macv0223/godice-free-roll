@@ -1,3 +1,5 @@
+import {PhysicalBinding,freshNative,atStage,NeedPhysicalDie,serializedAdditiveRoll} from "./physical-binding.mjs";
+import {postVisible} from "./chat-visibility.mjs";
 import {contextKey} from "./engine.mjs";
 const clone = value => JSON.parse(JSON.stringify(value));
 let sequence = 0;
@@ -40,69 +42,78 @@ export async function captureNative(actor, choice, Hooks, systemVersion = "6.1.0
   }
   if (typeof subject?.[choice.method] !== "function") throw new Error("Selected action is missing");
   const marker = "gfrLinked" + (++sequence);
-  let captured;
+  let captured, captureError;
   const h = Hooks.on("dnd5e.postRollConfiguration", (rolls, config, _dialog, message) => {
-    if (!config?.hookNames?.includes(marker) || config.subject !== subject) return;
-    if (isDamage && rolls.length && rolls.every(roll=>roll.constructor===rolls[0].constructor&&Array.isArray(roll.terms)
-      && Boolean(roll.options?.isCritical)===Boolean(params.isCritical))) {
-      const rawMessage=clone(message.data??{});
-      const data=globalThis.foundry?.utils?.expandObject?.(rawMessage)??rawMessage;
-      if (config.applicationOptions) {
-        data.system??={};data.system.applicationOptions=clone(config.applicationOptions);
-      }
-      captured={RollClass:rolls[0].constructor,templates:rolls.map(roll=>clone(roll.toJSON())),
-        message:data,damage:true,critical:!!params.isCritical,legacy:systemVersion.startsWith("5.")};
-    } else if (!isDamage && rolls.length === 1 && rolls[0]?.d20?.faces === 20) {
-      captured = {RollClass:rolls[0].constructor, template:clone(rolls[0].toJSON()),
-        message:clone(message.data ?? {}), legacy:systemVersion.startsWith("5."), attack:choice.method === "rollAttack"};
-    }
+    if (!config?.hookNames?.includes(marker)) return;
+    // Always cancel our uniquely marked request, even if serializing its
+    // config fails. Never leave a partially intercepted attack to run.
+    try {
+      if(config.subject!==subject&&(!subject?.uuid||config.subject?.uuid!==subject.uuid))
+        throw Error("Native roll subject did not match the selected actor/activity");
+      if (isDamage && rolls.length && rolls.every(roll=>roll.constructor===rolls[0].constructor&&Array.isArray(roll.terms)
+        && Boolean(roll.options?.isCritical)===Boolean(params.isCritical))) {
+        const rawMessage=clone(message.data??{});
+        const data=globalThis.foundry?.utils?.expandObject?.(rawMessage)??rawMessage;
+        if(config.applicationOptions){data.system??={};data.system.applicationOptions=clone(config.applicationOptions);}
+        captured={RollClass:rolls[0].constructor,templates:rolls.map(roll=>clone(roll.toJSON())),
+          nativeTemplates:[...rolls],message:data,damage:true,critical:!!params.isCritical,legacy:systemVersion.startsWith("5.")};
+      } else if (!isDamage && rolls.length === 1 && rolls[0]?.d20?.faces === 20) {
+        captured={RollClass:rolls[0].constructor,template:clone(rolls[0].toJSON()),nativeTemplates:[rolls[0]],
+          message:clone(message.data??{}),legacy:systemVersion.startsWith("5."),attack:choice.method==="rollAttack"};
+      } else throw Error("System returned an unsupported roll configuration");
+    }catch(error){captureError=error;}
     return false;
   });
   try {
     await subject[choice.method]({...params, hookNames:[marker], evaluate:false},
       {configure:false}, {create:false});
-  } finally { Hooks.off("dnd5e.postRollConfiguration",h); }
-  if (!captured) throw new Error("Native roll configuration was cancelled or not supported");
+  } catch(error) { throw atStage("Prepare native roll",error); }
+  finally { Hooks.off("dnd5e.postRollConfiguration",h); }
+  if (!captured) throw atStage("Prepare native roll",captureError??new Error("Native configuration hook was not received"));
   return captured;
 }
 
-class NeedPhysical extends Error {}
-/** Replace only the native primary d20's entropy source. All system-native
- * advantage, reroll, keep/discard, minimum, proficiency and bonus rules remain. */
-export async function evaluatePhysical(captured, values) {
-  if (!values.length || values.some(v=>!Number.isInteger(v)||v<1||v>20))
-    throw new Error("Invalid physical d20");
-  const roll = captured.RollClass.fromData(clone(captured.template));
-  const original = roll.d20;
-  if (!original || original.faces !== 20 || roll._evaluated || original.results?.length)
-    throw new Error("Invalid native d20 template");
-  const dieData = clone(original.toJSON());
-  const die = new original.constructor({...dieData, method:"digital", results:[]});
-  roll.d20 = die;
-  let consumed = 0;
-  let needsMore = false;
-  // Do not modify prototypes or globally intercept another user's roll.
-  die.roll = async function () {
-    if (consumed >= values.length) { needsMore = true; throw new NeedPhysical(); }
-    const result = {result:values[consumed++], active:true};
-    this.results.push(result);
-    return result;
-  };
+/** Keep the configured native rules, but fulfill the primary d20 with the
+ * observed physical result. A pre-cast path handles basic checks; Foundry's
+ * documented non-interactive provider survives AST reconstruction and
+ * handles advantage/rerolls. Never accept a replacement random result.
+ */
+async function evaluateD20(captured,values,options) {
+  const provider=new PhysicalBinding(options);
+  let consumed=0;
   try {
+    const roll=freshNative(captured);
+    const original=roll.d20;
+    if(!original||original.faces!==20||original.results?.length)throw Error("Invalid native d20 template");
+    const {die,binding}=provider.bind(original,()=>values[consumed++]);
+    roll.d20=die;
     await roll.evaluate({allowInteractive:false});
-  } catch (error) {
-    if (needsMore && consumed === values.length) return {pending:true};
+    if(provider.missing!==null)throw Error("System swallowed a missing physical result");
+    if(consumed!==values.length)throw Error("Native roll did not use all physical results");
+    provider.verify(roll.d20,binding);
+    return {roll:provider.display(roll,captured)};
+  }catch(error){
+    if(provider.missing!==null&&error instanceof NeedPhysicalDie)return {pending:true};
     throw error;
+  }finally{provider.close();}
+}
+export async function evaluatePhysical(captured,values) {
+  if (!values.length||values.some(v=>!Number.isSafeInteger(v)||v<1||v>20))throw atStage("Bind physical d20",Error("Invalid physical d20"));
+  const errors=[];
+  for(const attempt of [{precast:true},{precast:false},{precast:false,forceInstance:true}]){
+    try{return await evaluateD20(captured,values,attempt);}
+    catch(error){errors.push(error);}
   }
-  // Fail closed if system changes bypass the physical entropy source.
-  if (needsMore) return {pending:true};
-  if (roll.d20 !== die || consumed !== values.length || die.results.length !== consumed ||
-      die.method !== "digital" || !Number.isFinite(roll.total))
-    throw new Error("Native evaluation did not preserve physical dice");
-  return {roll};
+  try{
+    let used=0;
+    const roll=await serializedAdditiveRoll(captured,0,()=>values[used++]);
+    if(used!==values.length)throw Error("Unused physical d20 result");
+    return {roll};
+  }catch(error){errors.push(error);}
+  throw atStage("Bind physical d20",new AggregateError(errors,errors[0]?.message??"Physical d20 conversion failed"));
 }
 
-export async function publishLinked(captured, roll, ctx, valid, Chat) {
+export async function publishLinked(captured, roll, ctx, valid, Chat, runtime=globalThis.game) {
   const data = clone(captured.message);
   data.speaker = ctx.speaker;
   data.flavor = (data.flavor || (captured.damage?"Damage roll":"Ability or attack roll")) + (captured.critical?" — Critical":"") + " — GoDice";
@@ -119,14 +130,16 @@ export async function publishLinked(captured, roll, ctx, valid, Chat) {
   // A native system chat card (not a hand-built generic total).
   const legacyModes = {public:"publicroll",gm:"gmroll",blind:"blindroll",self:"selfroll"};
   const rolls=Array.isArray(roll)?roll:[roll];
-  const message = await captured.RollClass.toMessage(rolls,data,{
-    create:false,rollMode:captured.legacy?legacyModes[ctx.mode]:ctx.mode});
-  // Never publish a restricted roll if the native message builder dropped its recipients.
-  if (ctx.mode !== "public" && !message.whisper?.length) throw new Error("Restricted roll has no recipients");
-  if (ctx.mode === "blind" && message.blind !== true) throw new Error("Blind roll lost its visibility");
-  if (!valid()) return false;
-  await Chat.create(message,{messageMode:ctx.mode});
-  return true;
+  let message;
+  try {
+    message=await captured.RollClass.toMessage(rolls,data,{create:false,rollMode:captured.legacy?legacyModes[ctx.mode]:ctx.mode});
+  }catch(error){
+    // Only retry the PREPARATION. Neither builder has posted anything.
+    // Native data and evaluated Roll objects are accepted by the document class.
+    message={...data,rolls};
+  }
+  if(!message||typeof message!=="object")throw atStage("Prepare chat card",Error("Native roll builder returned no chat data"));
+  return postVisible(message,ctx.mode,valid,Chat,runtime);
 }
 
 export class LinkedSession {

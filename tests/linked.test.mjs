@@ -102,7 +102,7 @@ test("capture isolates native hook and cancels actual native evaluation",async()
   let handler,removed=false,cancelled=false,unrelated=false;
   const subject={async rollSkill(c,d,m){
     assert.equal(c.ability,"int");assert.equal(c.evaluate,false);assert.equal(d.configure,false);assert.equal(m.create,false);
-    unrelated=handler([new D20Roll({opts:{bonus:8}})],{hookNames:c.hookNames,subject:{}},d,m)===undefined;
+    unrelated=handler([new D20Roll({opts:{bonus:8}})],{hookNames:["skill"],subject:{}},d,m)===undefined;
     cancelled=handler([new D20Roll({opts:{bonus:6}})],{...c,subject:this},d,{data:{flavor:"Athletics"}})===false;
   }};
   const Hooks={on(_h,fn){handler=fn;return 1},off(){removed=true}};
@@ -111,7 +111,7 @@ test("capture isolates native hook and cancels actual native evaluation",async()
 });
 test("linked chat carries native card, DSN flag and blind privacy",async()=>{
   const t=template({bonus:3});const {roll}=await evaluatePhysical(t,[10]);const messages=[];
-  await publishLinked(t,roll,{...ctx,mode:"blind"},()=>true,{create:async (data,opts)=>messages.push({data,opts})});
+  await publishLinked(t,roll,{...ctx,mode:"blind"},()=>true,{create:async (data,opts)=>messages.push({data,opts})},{user:{id:"player"},users:[{id:"GM",isGM:true},{id:"player",isGM:false}]});
   assert.equal(messages[0].data.blind,true);assert.deepEqual(messages[0].data.whisper,["GM"]);
   assert.equal(messages[0].data.system.skill,"ath");assert.equal(messages[0].data.flags["dice-so-nice"].interactive,false);
   await publishLinked(t,roll,ctx,()=>false,{create:async()=>assert.fail("posted stale roll")});
